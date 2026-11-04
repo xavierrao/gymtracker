@@ -1,0 +1,318 @@
+import React from 'react'
+import { useState, useCallback } from 'react'
+import { View, Pressable, Text, StyleSheet, ScrollView } from 'react-native'
+import { useFocusEffect } from 'expo-router'
+import Feather from '@expo/vector-icons/Feather'
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
+import { getAllSets, getExercises, totalBarbellWeight, type SetRecord, type Exercise } from '@/db/database'
+import { getUnits, formatWeight, localDateKey, type Units } from '@/utils/settings'
+import { useTheme } from '@/context/themecontext'
+import type { ThemeColors } from '@/utils/theme'
+import ActivityCalendar from '@/components/activitycalendar'
+import BodyWeightScreen from '@/app/body-weight' // Or your body weight component
+
+// --- YOUR EXACT ORIGINAL HISTORY LOGIC ---
+type GroupedSets = {
+    dateKey: string
+    label: string
+    sets: SetRecord[]
+    volume: number
+}
+
+function effectiveWeight(set: SetRecord, exercises: Exercise[]): number {
+    const ex = exercises.find(e => e.name === set.exercise)
+    return ex?.type === 'barbell' ? totalBarbellWeight(set.weight) : set.weight
+}
+
+// `new Date('YYYY-MM-DD')` parses date-only strings as UTC midnight per
+// spec, which .toLocaleDateString() then shifts back a day in any timezone
+// behind UTC. Parsing the parts manually keeps it in local time instead.
+function parseDateKey(dateKey: string): Date {
+    const [year, month, day] = dateKey.split('-').map(Number)
+    return new Date(year, month - 1, day)
+}
+
+function dayLabel(dateKey: string): string {
+    const todayKey = localDateKey(new Date())
+    const yesterday = new Date()
+    yesterday.setDate(yesterday.getDate() - 1)
+    const yesterdayKey = localDateKey(yesterday)
+
+    if (dateKey === todayKey) return 'Today'
+    if (dateKey === yesterdayKey) return 'Yesterday'
+    return parseDateKey(dateKey).toLocaleDateString('en-US', {
+        weekday: 'short', month: 'short', day: 'numeric',
+    })
+}
+
+function groupByDate(sets: SetRecord[], exercises: Exercise[]): GroupedSets[] {
+    const groups: Record<string, SetRecord[]> = {}
+    for (const set of sets) {
+        const dateKey = set.logged_at.slice(0, 10)
+        if (!groups[dateKey]) groups[dateKey] = []
+        groups[dateKey].push(set)
+    }
+    return Object.entries(groups)
+        .sort(([a], [b]) => b.localeCompare(a))
+        .map(([dateKey, daySets]) => ({
+            dateKey,
+            label: dayLabel(dateKey),
+            sets: daySets,
+            volume: daySets.reduce((sum, s) => sum + effectiveWeight(s, exercises) * s.reps, 0),
+        }))
+}
+
+function computePRIds(sets: SetRecord[], exercises: Exercise[]): Set<number> {
+    const chronological = [...sets].sort((a, b) => a.logged_at.localeCompare(b.logged_at))
+    const bestSoFar: Record<string, number> = {}
+    const prIds = new Set<number>()
+
+    for (const set of chronological) {
+        const w = effectiveWeight(set, exercises)
+        const prior = bestSoFar[set.exercise] ?? -Infinity
+        if (w > prior) {
+            prIds.add(set.id)
+            bestSoFar[set.exercise] = w
+        }
+    }
+    return prIds
+}
+
+function formatSetDetail(set: SetRecord, exercises: Exercise[], units: Units): string {
+    const ex = exercises.find(e => e.name === set.exercise)
+    const w = ex?.type === 'barbell' ? totalBarbellWeight(set.weight) : set.weight
+
+    if (ex?.type === 'bodyweight') {
+        return set.weight > 0
+            ? `BW + ${formatWeight(set.weight, units)} × ${set.reps}`
+            : `BW × ${set.reps}`
+    }
+    return `${formatWeight(w, units)} × ${set.reps}`
+}
+// -----------------------------------------
+
+export default function HistoryTab() {
+    const { colors } = useTheme()
+    const styles = makeStyles(colors)
+
+    const [activeTab, setActiveTab] = useState<'workouts' | 'weight'>('workouts')
+    const [groups, setGroups] = useState<GroupedSets[]>([])
+    const [exercises, setExercises] = useState<Exercise[]>([])
+    const [prIds, setPrIds] = useState<Set<number>>(new Set())
+    const [units, setUnits] = useState<Units>('lbs')
+    const [allSets, setAllSets] = useState<SetRecord[]>([])
+
+    useFocusEffect(
+        useCallback(() => {
+            const sets = getAllSets()
+            const exs = getExercises()
+            setAllSets(sets)
+            setGroups(groupByDate(sets, exs))
+            setExercises(exs)
+            setPrIds(computePRIds(sets, exs))
+            getUnits().then(setUnits)
+        }, [])
+    )
+
+    return (
+        <View style={styles.outer}>
+            {/* Top Segmented Tab Switcher */}
+            <View style={styles.tabContainer}>
+                <Pressable
+                    style={[styles.tabButton, activeTab === 'workouts' && styles.tabButtonActive]}
+                    onPress={() => setActiveTab('workouts')}
+                >
+                    <Feather
+                        name="clock"
+                        size={14}
+                        color={activeTab === 'workouts' ? colors.accentText : colors.textSecondary}
+                    />
+                    <Text style={[styles.tabText, activeTab === 'workouts' && styles.tabTextActive]}>
+                        Workout History
+                    </Text>
+                </Pressable>
+
+                <Pressable
+                    style={[styles.tabButton, activeTab === 'weight' && styles.tabButtonActive]}
+                    onPress={() => setActiveTab('weight')}
+                >
+                    <MaterialCommunityIcons
+                        name="scale-bathroom"
+                        size={15}
+                        color={activeTab === 'weight' ? colors.accentText : colors.textSecondary}
+                    />
+                    <Text style={[styles.tabText, activeTab === 'weight' && styles.tabTextActive]}>
+                        Body Weight
+                    </Text>
+                </Pressable>
+            </View>
+
+            {/* Content Switcher */}
+            {activeTab === 'weight' ? (
+                <BodyWeightScreen />
+            ) : (
+                groups.length === 0 ? (
+                    <View style={styles.empty}>
+                        <Text style={styles.emptyText}>No sets logged yet.</Text>
+                        <Text style={styles.emptyHint}>Head to an exercise and log your first set.</Text>
+                    </View>
+                ) : (
+                    <ScrollView style={styles.container}>
+                        <ActivityCalendar sets={allSets} exercises={exercises} units={units} />
+                        {groups.map(group => (
+                            <View key={group.dateKey} style={styles.group}>
+                                <View style={styles.dateHeaderRow}>
+                                    <Text style={styles.dateHeader}>{group.label.toUpperCase()}</Text>
+                                    {group.volume > 0 && (
+                                        <Text style={styles.dateVolume}>
+                                            {formatWeight(group.volume, units)} moved
+                                        </Text>
+                                    )}
+                                </View>
+                                {group.sets.map(set => (
+                                    <View key={set.id} style={styles.row}>
+                                        <View style={styles.rowLeft}>
+                                            <Text style={styles.exerciseName}>{set.exercise}</Text>
+                                            <Text style={styles.setDetail}>
+                                                {formatSetDetail(set, exercises, units)}
+                                                {set.to_failure === 1 ? ' · failure' : ''}
+                                                {set.note ? ` · "${set.note}"` : ''}
+                                            </Text>
+                                        </View>
+                                        <View style={styles.rowRight}>
+                                            {prIds.has(set.id) && (
+                                                <Text style={styles.prArrow}>↑</Text>
+                                            )}
+                                            <Text style={styles.time}>
+                                                {new Date(set.logged_at).toLocaleTimeString('en-US', {
+                                                    hour: 'numeric',
+                                                    minute: '2-digit',
+                                                })}
+                                            </Text>
+                                        </View>
+                                    </View>
+                                ))}
+                            </View>
+                        ))}
+                    </ScrollView>
+                )
+            )}
+        </View>
+    )
+}
+
+function makeStyles(colors: ThemeColors) {
+    return StyleSheet.create({
+        outer: {
+            flex: 1,
+            backgroundColor: colors.bg,
+        },
+        tabContainer: {
+            flexDirection: 'row',
+            backgroundColor: colors.surfaceMuted,
+            marginHorizontal: 16,
+            marginTop: 12,
+            marginBottom: 8,
+            borderRadius: 12,
+            padding: 4,
+            gap: 4,
+        },
+        tabButton: {
+            flex: 1,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 8,
+            paddingVertical: 9,
+            borderRadius: 10,
+        },
+        tabButtonActive: {
+            backgroundColor: colors.accentSoft,
+        },
+        tabText: {
+            fontSize: 13,
+            fontWeight: '500',
+            color: colors.textSecondary,
+        },
+        tabTextActive: {
+            color: colors.accentText,
+            fontWeight: '600',
+        },
+        container: {
+            flex: 1,
+            backgroundColor: colors.bg,
+            padding: 16,
+        },
+        empty: {
+            flex: 1,
+            backgroundColor: colors.bg,
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 40,
+        },
+        emptyText: {
+            fontSize: 17,
+            fontWeight: '500',
+            color: colors.text,
+            marginBottom: 8,
+        },
+        emptyHint: {
+            fontSize: 14,
+            color: colors.textSecondary,
+            textAlign: 'center',
+        },
+        group: {
+            marginBottom: 28,
+        },
+        dateHeaderRow: {
+            flexDirection: 'row',
+            justifyContent: 'space-between',
+            alignItems: 'baseline',
+            marginBottom: 8,
+        },
+        dateHeader: {
+            fontSize: 11,
+            color: colors.textMuted,
+            letterSpacing: 0.6,
+        },
+        dateVolume: {
+            fontSize: 11,
+            color: colors.accentText,
+            fontFamily: 'monospace',
+        },
+        row: {
+            flexDirection: 'row',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            paddingVertical: 9,
+            borderTopWidth: 0.5,
+            borderTopColor: colors.dividerSoft,
+        },
+        rowLeft: {
+            flex: 1,
+        },
+        exerciseName: {
+            fontSize: 14,
+            color: colors.text,
+        },
+        setDetail: {
+            fontSize: 12,
+            color: colors.textSecondary,
+            marginTop: 1,
+        },
+        rowRight: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 5,
+        },
+        prArrow: {
+            fontSize: 13,
+            color: colors.accent,
+        },
+        time: {
+            fontSize: 12,
+            color: colors.textMuted,
+            fontFamily: 'monospace',
+        },
+    })
+}

@@ -12,12 +12,11 @@ import {
 } from '@/db/database'
 import { getUnits, formatWeight, localDateKey, type Units } from '@/utils/settings'
 import {
-  getActiveWorkoutDay, clearWorkoutState, getWorkoutDuration, getForceEndedExerciseIds,
+  getForceEndedExerciseIds,
   getBetweenExerciseRestEndTime, cancelBetweenExerciseRest,
 } from '@/utils/notifications'
 import ConfirmDialog from '@/components/confirmdialog'
 import CompletionRing from '@/components/completionring'
-import { WorkoutCompleteModal } from '@/components/workoutcompletemodal'
 import { useTheme } from '@/context/themecontext'
 import type { ThemeColors } from '@/utils/theme'
 import React from 'react'
@@ -43,19 +42,12 @@ export default function ExerciseList() {
   const [todaysCounts, setTodaysCounts] = useState<Record<number, number>>({})
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
 
-  const [activeWorkoutDay, setActiveWorkoutDay] = useState<string | null>(null)
   const [finishedExerciseIds, setFinishedExerciseIds] = useState<number[]>([])
-  const [showEndWorkoutConfirm, setShowEndWorkoutConfirm] = useState(false)
 
   // Rest between exercises: end timestamp (ms) while one is running, plus a
   // ticking "now" so the banner counts down.
   const [betweenEnd, setBetweenEnd] = useState<number | null>(null)
   const [now, setNow] = useState(() => Date.now())
-  const [completeModal, setCompleteModal] = useState<{
-    day: string
-    exercises: { name: string; sets: number }[]
-    duration: string
-  } | null>(null)
 
   useEffect(() => {
     setupDatabase()
@@ -80,7 +72,6 @@ export default function ExerciseList() {
       counts[set.exercise_id] = (counts[set.exercise_id] ?? 0) + 1
     }
     setTodaysCounts(counts)
-    getActiveWorkoutDay().then(setActiveWorkoutDay)
     getForceEndedExerciseIds().then(setFinishedExerciseIds)
     getBetweenExerciseRestEndTime().then(end => {
       // A rest that ended long ago is stale, so don't resurrect its banner
@@ -155,28 +146,6 @@ export default function ExerciseList() {
     addExercise(item.name, item.day, item.sets, item.weights, item.type, item.scheme)
     setExerciseMenuTarget(null)
     refresh()
-  }
-
-  // Manual escape hatch: end the active workout right now, regardless of
-  // whether every exercise in the day has hit its planned sets. Lives here
-  // rather than on the Log screen since "end the workout" is a day-level
-  // decision, not something tied to whichever single exercise you happen to
-  // be looking at.
-  async function endWorkoutNow() {
-    setShowEndWorkoutConfirm(false)
-    if (!activeWorkoutDay) return
-
-    const durationStr = await getWorkoutDuration()
-    await clearWorkoutState()
-
-    const dayExercises = exercises.filter(e => e.day === activeWorkoutDay)
-    const summary = dayExercises.map(e => ({
-      name: e.name,
-      sets: todaysCounts[e.id] ?? 0,
-    }))
-
-    setActiveWorkoutDay(null)
-    setCompleteModal({ day: activeWorkoutDay, exercises: summary, duration: durationStr })
   }
 
   const sections = days.map(day => {
@@ -261,18 +230,7 @@ export default function ExerciseList() {
 
               {dayExpanded && (
                 <View style={styles.dropdown}>
-                  {activeWorkoutDay === section.title && (
-                    <Pressable
-                      style={styles.dropdownRow}
-                      onPress={() => {
-                        setDayMenuTarget(null)
-                        setShowEndWorkoutConfirm(true)
-                      }}
-                    >
-                      <Feather name="stop-circle" size={14} color={colors.danger} />
-                      <Text style={[styles.dropdownText, styles.dropdownTextDanger]}>End Workout</Text>
-                    </Pressable>
-                  )}<Pressable
+                  <Pressable
                     style={styles.dropdownRow}
                     onPress={() => {
                       setDayMenuTarget(null)
@@ -528,27 +486,6 @@ export default function ExerciseList() {
         onConfirm={confirmDeleteDay}
         onCancel={() => setDeleteDayTarget(null)}
       />
-
-      <ConfirmDialog
-        visible={showEndWorkoutConfirm}
-        title="End workout"
-        message="This ends your workout now, even if you haven't finished every exercise. Sets you've already logged are kept."
-        confirmLabel="End Workout"
-        destructive
-        onConfirm={endWorkoutNow}
-        onCancel={() => setShowEndWorkoutConfirm(false)}
-      />
-
-      <WorkoutCompleteModal
-        visible={!!completeModal}
-        day={completeModal?.day ?? ''}
-        exercises={completeModal?.exercises ?? []}
-        duration={completeModal?.duration ?? '0m'}
-        onDone={() => {
-          setCompleteModal(null)
-          refresh()
-        }}
-      />
     </View>
   )
 }
@@ -609,18 +546,6 @@ function makeStyles(colors: ThemeColors) {
     },
     sectionMenu: {
       padding: 6,
-    },
-    endWorkoutShortcut: {
-      paddingHorizontal: 12,
-      paddingVertical: 6,
-      borderRadius: 16,
-      backgroundColor: colors.surfaceMuted,
-      marginRight: 4,
-    },
-    endWorkoutShortcutText: {
-      fontSize: 13,
-      color: colors.danger,
-      fontWeight: '500',
     },
     dropdown: {
       backgroundColor: colors.surfaceMuted,

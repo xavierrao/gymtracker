@@ -7,8 +7,10 @@ import type { ThemeColors } from '@/utils/theme'
 import type { SetRecord, Exercise } from '@/db/database'
 import { totalBarbellWeight } from '@/db/database'
 import { formatWeight, localDateKey, type Units } from '@/utils/settings'
-import { WorkoutCompleteModal, type ExerciseSummary } from '@/components/workoutcompletemodal'
+import { WorkoutCompleteModal, type WorkoutSessionSummary } from '@/components/workoutcompletemodal'
 import React from 'react'
+
+const SESSION_GAP_MS = 2 * 60 * 60 * 1000 // 2 hours between sets starts a new session
 
 type DayData = {
   dateKey: string
@@ -54,27 +56,102 @@ function buildMonthGrid(year: number, month: number): (Date | null)[][] {
   return weeks
 }
 
-function estimateDuration(sets: SetRecord[]): string {
-  if (sets.length < 2) return '—'
-  const first = new Date(sets[0].logged_at).getTime()
-  const last = new Date(sets[sets.length - 1].logged_at).getTime()
-  const elapsed = Math.max(0, Math.floor((last - first) / 1000))
-  const totalMinutes = Math.floor(elapsed / 60)
-  const hours = Math.floor(totalMinutes / 60)
-  const minutes = totalMinutes % 60
-  if (elapsed < 60) return `${elapsed}s`
-  if (hours > 0) return `${hours}h ${minutes}m`
-  return `${totalMinutes}m`
+function formatDurationMs(ms: number): string {
+  const totalMins = Math.round(ms / 60000)
+  if (totalMins < 1) return '< 1m'
+  const hours = Math.floor(totalMins / 60)
+  const mins = totalMins % 60
+  if (hours === 0) return `${mins}m`
+  return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`
 }
 
-function buildExerciseSummary(sets: SetRecord[]): ExerciseSummary[] {
-  const order: string[] = []
-  const counts: Record<string, number> = {}
-  for (const s of sets) {
-    if (!(s.exercise in counts)) order.push(s.exercise)
-    counts[s.exercise] = (counts[s.exercise] ?? 0) + 1
+function buildSessionsForDay(
+  dayData: DayData,
+  exercises: Exercise[],
+  units: Units
+): WorkoutSessionSummary[] {
+  const chronological = [...dayData.sets].sort((a, b) => {
+    const byTime = a.logged_at.localeCompare(b.logged_at)
+    return byTime !== 0 ? byTime : a.id - b.id
+  })
+
+  if (chronological.length === 0) return []
+
+  const clusters: SetRecord[][] = [[chronological[0]]]
+  for (let i = 1; i < chronological.length; i++) {
+    const prevTime = new Date(chronological[i - 1].logged_at).getTime()
+    const currTime = new Date(chronological[i].logged_at).getTime()
+    if (currTime - prevTime > SESSION_GAP_MS) {
+      clusters.push([chronological[i]])
+    } else {
+      clusters[clusters.length - 1].push(chronological[i])
+    }
   }
-  return order.map(name => ({ name, sets: counts[name] }))
+
+  const fullDateTitle = parseDateKey(dayData.dateKey).toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+  })
+
+  return clusters.map((cluster, idx) => {
+    const firstTime = new Date(cluster[0].logged_at)
+    const lastTime = new Date(cluster[cluster.length - 1].logged_at)
+    const duration = formatDurationMs(lastTime.getTime() - firstTime.getTime())
+
+    const startStr = firstTime.toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+    })
+    const endStr = lastTime.toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+    })
+
+    const exerciseCounts: { name: string; sets: number }[] = []
+    for (const s of cluster) {
+      const existing = exerciseCounts.find(e => e.name === s.exercise)
+      if (existing) {
+        existing.sets += 1
+      } else {
+        exerciseCounts.push({ name: s.exercise, sets: 1 })
+      }
+    }
+
+    const dayNames = Array.from(
+      new Set(
+        cluster
+          .map(s => exercises.find(e => e.id === s.exercise_id)?.day)
+          .filter((d): d is string => Boolean(d))
+      )
+    )
+
+    const title =
+      dayNames.length === 1
+        ? dayNames[0]
+        : clusters.length > 1
+          ? `Workout ${idx + 1}`
+          : fullDateTitle
+
+    const timeRange = startStr === endStr ? startStr : `${startStr} – ${endStr}`
+    const subtitle =
+        clusters.length > 1
+            ? `Session ${idx + 1} of ${clusters.length} · ${timeRange}`
+            : timeRange
+
+    const volume = cluster.reduce(
+      (sum, s) => sum + effectiveWeight(s, exercises) * s.reps,
+      0
+    )
+
+    return {
+      title,
+      subtitle,
+      exercises: exerciseCounts,
+      duration,
+      totalVolume: formatWeight(volume, units),
+    }
+  })
 }
 
 function volumeToIntensity(volume: number, max: number): 0 | 1 | 2 | 3 {
@@ -117,11 +194,6 @@ export default function ActivityCalendar({ sets, exercises, units }: Props) {
   // Generate an array of all months from earliest recorded set up to current month
   const monthsList = useMemo(() => {
     const list: { year: number; month: number; label: string }[] = []
-    let cursor = new Date(Math.min(today.getFullYear(), new Date(earliestYM / 12, earliestYM % 12, 1).getFullYear()), earliestYM % 12, 1)
-
-    // Safety guard to ensure we loop up to current month/year
-    const endYear = today.getFullYear()
-    const endMonth = today.getMonth()
 
     let currY = Math.floor(earliestYM / 12)
     let currM = earliestYM % 12
@@ -170,6 +242,11 @@ export default function ActivityCalendar({ sets, exercises, units }: Props) {
   ]
 
   const screenWidth = Dimensions.get('window').width - 32 // Accounting for container padding
+
+  const summarySessions = useMemo(
+    () => (selectedDay ? buildSessionsForDay(selectedDay, exercises, units) : []),
+    [selectedDay, exercises, units]
+  )
 
   return (
     <View style={styles.wrap}>
@@ -377,18 +454,11 @@ export default function ActivityCalendar({ sets, exercises, units }: Props) {
         </View>
       </Modal>
 
-      {selectedDay && (
-        <WorkoutCompleteModal
-          visible={showSummaryModal}
-          day={parseDateKey(selectedDay.dateKey).toLocaleDateString('en-US', {
-            weekday: 'long', month: 'long', day: 'numeric',
-          })}
-          exercises={buildExerciseSummary(selectedDay.sets)}
-          duration={estimateDuration(selectedDay.sets)}
-          totalVolume={formatWeight(selectedDay.volume, units)}
-          onDone={() => setShowSummaryModal(false)}
-        />
-      )}
+      <WorkoutCompleteModal
+        visible={showSummaryModal && summarySessions.length > 0}
+        sessions={summarySessions}
+        onDone={() => setShowSummaryModal(false)}
+      />
     </View>
   )
 }

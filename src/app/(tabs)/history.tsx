@@ -1,5 +1,4 @@
-import React from 'react'
-import { useState, useCallback } from 'react'
+import React, { useState, useCallback } from 'react'
 import { View, Pressable, Text, StyleSheet, ScrollView } from 'react-native'
 import { useFocusEffect } from 'expo-router'
 import Feather from '@expo/vector-icons/Feather'
@@ -9,9 +8,11 @@ import { getUnits, formatWeight, localDateKey, type Units } from '@/utils/settin
 import { useTheme } from '@/context/themecontext'
 import type { ThemeColors } from '@/utils/theme'
 import ActivityCalendar from '@/components/activitycalendar'
-import BodyWeightScreen from '@/app/body-weight' // Or your body weight component
+import BodyWeightScreen from '@/app/body-weight'
+import { WorkoutCompleteModal, type WorkoutSessionSummary } from '@/components/workoutcompletemodal'
 
-// --- YOUR EXACT ORIGINAL HISTORY LOGIC ---
+const SESSION_GAP_MS = 2 * 60 * 60 * 1000 // 2 hours between sets starts a new session
+
 type GroupedSets = {
     dateKey: string
     label: string
@@ -24,9 +25,6 @@ function effectiveWeight(set: SetRecord, exercises: Exercise[]): number {
     return ex?.type === 'barbell' ? totalBarbellWeight(set.weight) : set.weight
 }
 
-// `new Date('YYYY-MM-DD')` parses date-only strings as UTC midnight per
-// spec, which .toLocaleDateString() then shifts back a day in any timezone
-// behind UTC. Parsing the parts manually keeps it in local time instead.
 function parseDateKey(dateKey: string): Date {
     const [year, month, day] = dateKey.split('-').map(Number)
     return new Date(year, month - 1, day)
@@ -42,6 +40,108 @@ function dayLabel(dateKey: string): string {
     if (dateKey === yesterdayKey) return 'Yesterday'
     return parseDateKey(dateKey).toLocaleDateString('en-US', {
         weekday: 'short', month: 'short', day: 'numeric',
+    })
+}
+
+function formatDurationMs(ms: number): string {
+    const totalMins = Math.round(ms / 60000)
+    if (totalMins < 1) return '< 1m'
+    const hours = Math.floor(totalMins / 60)
+    const mins = totalMins % 60
+    if (hours === 0) return `${mins}m`
+    return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`
+}
+
+function buildSessionsForGroup(
+    group: GroupedSets,
+    exercises: Exercise[],
+    units: Units
+): WorkoutSessionSummary[] {
+    const chronological = [...group.sets].sort((a, b) => {
+        const byTime = a.logged_at.localeCompare(b.logged_at)
+        return byTime !== 0 ? byTime : a.id - b.id
+    })
+
+    if (chronological.length === 0) return []
+
+    // Cluster sets into sessions based on 2-hour inactivity gap
+    const clusters: SetRecord[][] = [[chronological[0]]]
+    for (let i = 1; i < chronological.length; i++) {
+        const prevTime = new Date(chronological[i - 1].logged_at).getTime()
+        const currTime = new Date(chronological[i].logged_at).getTime()
+        if (currTime - prevTime > SESSION_GAP_MS) {
+            clusters.push([chronological[i]])
+        } else {
+            clusters[clusters.length - 1].push(chronological[i])
+        }
+    }
+
+    const fullDateTitle = parseDateKey(group.dateKey).toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+    })
+
+    return clusters.map((cluster, idx) => {
+        const firstTime = new Date(cluster[0].logged_at)
+        const lastTime = new Date(cluster[cluster.length - 1].logged_at)
+        const duration = formatDurationMs(lastTime.getTime() - firstTime.getTime())
+
+        const startStr = firstTime.toLocaleTimeString('en-US', {
+            hour: 'numeric',
+            minute: '2-digit',
+        })
+        const endStr = lastTime.toLocaleTimeString('en-US', {
+            hour: 'numeric',
+            minute: '2-digit',
+        })
+
+        // Count sets per exercise in order of appearance within this session
+        const exerciseCounts: { name: string; sets: number }[] = []
+        for (const s of cluster) {
+            const existing = exerciseCounts.find(e => e.name === s.exercise)
+            if (existing) {
+                existing.sets += 1
+            } else {
+                exerciseCounts.push({ name: s.exercise, sets: 1 })
+            }
+        }
+
+        // Try to infer a day label from the logged exercise_id if it still exists
+        const dayNames = Array.from(
+            new Set(
+                cluster
+                    .map(s => exercises.find(e => e.id === s.exercise_id)?.day)
+                    .filter((d): d is string => Boolean(d))
+            )
+        )
+
+        const sessionTitle =
+            dayNames.length === 1
+                ? dayNames[0]
+                : clusters.length > 1
+                    ? `Workout ${idx + 1}`
+                    : group.label
+
+        const timeRange = startStr === endStr ? startStr : `${startStr} – ${endStr}`
+        const subtitle =
+            clusters.length > 1
+                ? `Session ${idx + 1} of ${clusters.length} · ${timeRange}`
+                : timeRange
+
+        const volume = cluster.reduce(
+            (sum, s) => sum + effectiveWeight(s, exercises) * s.reps,
+            0
+        )
+
+        return {
+            title: sessionTitle,
+            subtitle,
+            exercises: exerciseCounts,
+            duration,
+            totalVolume: formatWeight(volume, units),
+        }
     })
 }
 
@@ -112,7 +212,6 @@ function formatSetDetail(set: SetRecord, exercises: Exercise[], units: Units): s
     }
     return `${formatWeight(w, units)} × ${set.reps}`
 }
-// -----------------------------------------
 
 export default function HistoryTab() {
     const { colors } = useTheme()
@@ -124,6 +223,7 @@ export default function HistoryTab() {
     const [prIds, setPrIds] = useState<Set<number>>(new Set())
     const [units, setUnits] = useState<Units>('lbs')
     const [allSets, setAllSets] = useState<SetRecord[]>([])
+    const [selectedSessions, setSelectedSessions] = useState<WorkoutSessionSummary[] | null>(null)
 
     useFocusEffect(
         useCallback(() => {
@@ -184,14 +284,31 @@ export default function HistoryTab() {
                         <ActivityCalendar sets={allSets} exercises={exercises} units={units} />
                         {groups.map(group => (
                             <View key={group.dateKey} style={styles.group}>
-                                <View style={styles.dateHeaderRow}>
-                                    <Text style={styles.dateHeader}>{group.label.toUpperCase()}</Text>
+                                <Pressable
+                                    style={({ pressed }) => [
+                                        styles.dateHeaderRow,
+                                        pressed && styles.dateHeaderPressed,
+                                    ]}
+                                    onPress={() =>
+                                        setSelectedSessions(
+                                            buildSessionsForGroup(group, exercises, units)
+                                        )
+                                    }
+                                >
+                                    <View style={styles.dateHeaderLeft}>
+                                        <Text style={styles.dateHeader}>{group.label.toUpperCase()}</Text>
+                                        <Feather
+                                            name="chevron-right"
+                                            size={13}
+                                            color={colors.textMuted}
+                                        />
+                                    </View>
                                     {group.volume > 0 && (
                                         <Text style={styles.dateVolume}>
                                             {formatWeight(group.volume, units)} moved
                                         </Text>
                                     )}
-                                </View>
+                                </Pressable>
                                 {group.sets.map(set => (
                                     <View key={set.id} style={styles.row}>
                                         <View style={styles.rowLeft}>
@@ -220,6 +337,12 @@ export default function HistoryTab() {
                     </ScrollView>
                 )
             )}
+
+            <WorkoutCompleteModal
+                visible={!!selectedSessions}
+                sessions={selectedSessions ?? []}
+                onDone={() => setSelectedSessions(null)}
+            />
         </View>
     )
 }
@@ -290,8 +413,17 @@ function makeStyles(colors: ThemeColors) {
         dateHeaderRow: {
             flexDirection: 'row',
             justifyContent: 'space-between',
-            alignItems: 'baseline',
-            marginBottom: 8,
+            alignItems: 'center',
+            paddingVertical: 4,
+            marginBottom: 4,
+        },
+        dateHeaderPressed: {
+            opacity: 0.6,
+        },
+        dateHeaderLeft: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 4,
         },
         dateHeader: {
             fontSize: 11,

@@ -25,7 +25,6 @@ import {
     type SetRecord,
 } from '@/db/database'
 import { getUnits, formatWeight, localDateKey, type Units } from '@/utils/settings'
-import { WorkoutCompleteModal } from '@/components/workoutcompletemodal'
 import CompletionRing from '@/components/completionring'
 import { useTheme } from '@/context/themecontext'
 import type { ThemeColors } from '@/utils/theme'
@@ -36,7 +35,6 @@ import {
     scheduleWorkoutInactivityNotification,
     clearWorkoutState,
     recordWorkoutStart,
-    getWorkoutDuration,
     setRestEndTime,
     getRestEndTime,
     clearRestEndTime,
@@ -105,7 +103,7 @@ export default function LogSet() {
         const idx = Math.min(setsLoggedToday, setCount - 1)
         const lastWeight = exercise?.weights[idx] ?? 0
         return lastWeight === 0
-    }) 
+    })
 
     // Reps from last session, per set. Falls back to the last set's reps if last
     // time had fewer sets than this time, and to 10 if there is no history.
@@ -139,12 +137,6 @@ export default function LogSet() {
 
     const [note, setNote] = useState('')
     const [noteExpanded, setNoteExpanded] = useState(false)
-
-    const [completeModal, setCompleteModal] = useState<{
-        day: string
-        exercises: { name: string; sets: number }[]
-        duration: string
-    } | null>(null)
 
     const refreshData = useCallback(() => {
         if (!exercise) return
@@ -297,28 +289,11 @@ export default function LogSet() {
         }
     }
 
-    // True when every exercise scheduled for this day has either hit its
-    // planned set count today, or was explicitly force-ended — not just
-    // that this was the last exercise positionally in the list. Force-ended
-    // exercises count as "done" for completion purposes only; their actual
-    // logged set count is never altered.
     async function isDayComplete(dayExercises: { id: number; sets: number }[]): Promise<boolean> {
         const forceEndedIds = await getForceEndedExerciseIds()
         return dayExercises.every(e =>
             forceEndedIds.includes(e.id) || getTodaysSets(e.id).length >= e.sets
         )
-    }
-
-    async function completeWorkout(dayExercises: { id: number; name: string; sets: number }[], day: string) {
-        const durationStr = await getWorkoutDuration()
-        await clearWorkoutState()
-
-        const summary = dayExercises.map(e => ({
-            name: e.name,
-            sets: getTodaysSets(e.id).length,
-        }))
-
-        setCompleteModal({ day, exercises: summary, duration: durationStr })
     }
 
     async function finishExercise(lastLoggedWeight: number) {
@@ -338,30 +313,20 @@ export default function LogSet() {
         const dayExercises = getExercises().filter(e => e.day === exercise.day)
 
         if (await isDayComplete(dayExercises)) {
-            await completeWorkout(dayExercises, exercise.day)
+            await clearWorkoutState()
+            router.back()
             return
         }
 
-        // More exercises left for today — back to the day list so the
-        // person picks what's next, instead of being funneled in list order.
         await startBetweenExerciseRest()
         router.back()
     }
 
-    // Stops prompting for more sets on just this exercise. Doesn't fabricate
-    // sets or alter the logged count — whatever was actually logged stays
-    // exactly as logged. It does count as "done" for the purpose of whether
-    // the overall workout is complete, so finishing everything else still
-    // triggers the summary card instead of requiring End Workout.
     async function forceEndExercise() {
         if (!exercise) {
             router.back()
             return
         }
-        // Guard + optimistic flip, both in one: blocks a second tap landing
-        // during the awaits below, and immediately swaps the button for the
-        // "Finished early" badge instead of leaving it tappable until the
-        // storage write and navigation resolve.
         if (isFinishedEarly) return
         setIsFinishedEarly(true)
 
@@ -371,7 +336,8 @@ export default function LogSet() {
 
         const dayExercises = getExercises().filter(e => e.day === exercise.day)
         if (await isDayComplete(dayExercises)) {
-            await completeWorkout(dayExercises, exercise.day)
+            await clearWorkoutState()
+            router.back()
             return
         }
         await startBetweenExerciseRest()
@@ -416,337 +382,324 @@ export default function LogSet() {
     const ringProgress = setCount > 0 ? setsLoggedToday / setCount : 0
 
     return (
-        <>
-            <ScrollView style={styles.container}>
-                <View style={styles.headerRow}>
-                    <Text style={styles.exerciseName}>{name}</Text>
-                    <View style={styles.headerActions}>
-                        {exercise && (
-                            <Pressable
-                                style={styles.editShortcut}
-                                onPress={() => router.push(`/edit-exercise?id=${exercise.id}` as any)}
-                            >
-                                <Text style={styles.editShortcutText}>Edit</Text>
-                            </Pressable>
-                        )}
-                        {!isDoneForToday && !isFinishedEarly && (
-                            <Pressable
-                                style={styles.finishExerciseShortcut}
-                                onPress={forceEndExercise}
-                            >
-                                <Text style={styles.finishExerciseShortcutText}>Finish Exercise</Text>
-                            </Pressable>
-                        )}
-                        {!isDoneForToday && isFinishedEarly && (
-                            <View style={styles.finishedEarlyBadge}>
-                                <Text style={styles.finishedEarlyBadgeText}>✓ Finished early</Text>
-                            </View>
-                        )}
-                    </View>
+        <ScrollView style={styles.container}>
+            <View style={styles.headerRow}>
+                <Text style={styles.exerciseName}>{name}</Text>
+                <View style={styles.headerActions}>
+                    {exercise && (
+                        <Pressable
+                            style={styles.editShortcut}
+                            onPress={() => router.push(`/edit-exercise?id=${exercise.id}` as any)}
+                        >
+                            <Text style={styles.editShortcutText}>Edit</Text>
+                        </Pressable>
+                    )}
+                    {!isDoneForToday && !isFinishedEarly && (
+                        <Pressable
+                            style={styles.finishExerciseShortcut}
+                            onPress={forceEndExercise}
+                        >
+                            <Text style={styles.finishExerciseShortcutText}>Finish Exercise</Text>
+                        </Pressable>
+                    )}
+                    {!isDoneForToday && isFinishedEarly && (
+                        <View style={styles.finishedEarlyBadge}>
+                            <Text style={styles.finishedEarlyBadgeText}>✓ Finished early</Text>
+                        </View>
+                    )}
                 </View>
+            </View>
 
-                <View style={styles.setCounterRow}>
-                    <CompletionRing
-                        progress={ringProgress}
-                        size={40}
-                        strokeWidth={4}
-                        color={colors.accent}
-                        trackColor={colors.surfaceMuted}
-                        onColor={colors.accentOnFill}
-                        label={`${Math.min(setsLoggedToday, setCount)}/${setCount}`}
-                    />
-                    <Text style={styles.setCounter}>
-                        {isDoneForToday && !showExtraSet
-                            ? `${setsLoggedToday} of ${setCount} sets done today`
-                            : `Set ${currentSet} of ${setCount}`}
-                    </Text>
-                </View>
+            <View style={styles.setCounterRow}>
+                <CompletionRing
+                    progress={ringProgress}
+                    size={40}
+                    strokeWidth={4}
+                    color={colors.accent}
+                    trackColor={colors.surfaceMuted}
+                    onColor={colors.accentOnFill}
+                    label={`${Math.min(setsLoggedToday, setCount)}/${setCount}`}
+                />
+                <Text style={styles.setCounter}>
+                    {isDoneForToday && !showExtraSet
+                        ? `${setsLoggedToday} of ${setCount} sets done today`
+                        : `Set ${currentSet} of ${setCount}`}
+                </Text>
+            </View>
 
-                {/* Today's Logged Sets List with Inline Editing */}
-                {todaysSets.length > 0 && (
-                    <View style={styles.todaysSetsContainer}>
-                        <Text style={styles.historyTitle}>Today's Logged Sets</Text>
-                        {todaysSets.map((set, index) => {
-                            const isEditing = editingSetId === set.id
-                            return (
-                                <View key={set.id} style={styles.todaySetCard}>
-                                    {isEditing ? (
-                                        <View style={styles.inlineEditBox}>
-                                            <Text style={styles.inlineEditTitle}>Edit Set {index + 1}</Text>
+            {/* Today's Logged Sets List with Inline Editing */}
+            {todaysSets.length > 0 && (
+                <View style={styles.todaysSetsContainer}>
+                    <Text style={styles.historyTitle}>Today's Logged Sets</Text>
+                    {todaysSets.map((set, index) => {
+                        const isEditing = editingSetId === set.id
+                        return (
+                            <View key={set.id} style={styles.todaySetCard}>
+                                {isEditing ? (
+                                    <View style={styles.inlineEditBox}>
+                                        <Text style={styles.inlineEditTitle}>Edit Set {index + 1}</Text>
 
-                                            <View style={styles.inlineEditRow}>
-                                                <View style={styles.inlineField}>
-                                                    <Text style={styles.inlineLabel}>Weight</Text>
-                                                    <TextInput
-                                                        style={styles.inlineInput}
-                                                        keyboardType="numeric"
-                                                        value={String(editWeight)}
-                                                        onChangeText={t => setEditWeight(parseFloat(t) || 0)}
-                                                    />
-                                                </View>
-                                                <View style={styles.inlineField}>
-                                                    <Text style={styles.inlineLabel}>Reps</Text>
-                                                    <TextInput
-                                                        style={styles.inlineInput}
-                                                        keyboardType="numeric"
-                                                        value={String(editReps)}
-                                                        onChangeText={t => setEditReps(parseInt(t) || 0)}
-                                                    />
-                                                </View>
+                                        <View style={styles.inlineEditRow}>
+                                            <View style={styles.inlineField}>
+                                                <Text style={styles.inlineLabel}>Weight</Text>
+                                                <TextInput
+                                                    style={styles.inlineInput}
+                                                    keyboardType="numeric"
+                                                    value={String(editWeight)}
+                                                    onChangeText={t => setEditWeight(parseFloat(t) || 0)}
+                                                />
                                             </View>
-
-                                            <Pressable
-                                                style={[styles.failureChip, editFailure && styles.failureChipActive]}
-                                                onPress={() => setEditFailure(f => !f)}
-                                            >
-                                                <Text style={[styles.failureChipText, editFailure && styles.failureChipTextActive]}>
-                                                    {editFailure ? '✓ To failure' : 'To failure'}
-                                                </Text>
-                                            </Pressable>
-
-                                            <View style={styles.inlineEditActions}>
-                                                <Pressable style={styles.inlineDeleteBtn} onPress={() => removeSet(set.id)}>
-                                                    <Text style={styles.inlineDeleteText}>Delete</Text>
-                                                </Pressable>
-                                                <Pressable style={styles.inlineCancelBtn} onPress={() => setEditingSetId(null)}>
-                                                    <Text style={styles.inlineCancelText}>Cancel</Text>
-                                                </Pressable>
-                                                <Pressable style={styles.inlineSaveBtn} onPress={() => saveEditedSet(set.id)}>
-                                                    <Text style={styles.inlineSaveText}>Save</Text>
-                                                </Pressable>
+                                            <View style={styles.inlineField}>
+                                                <Text style={styles.inlineLabel}>Reps</Text>
+                                                <TextInput
+                                                    style={styles.inlineInput}
+                                                    keyboardType="numeric"
+                                                    value={String(editReps)}
+                                                    onChangeText={t => setEditReps(parseInt(t) || 0)}
+                                                />
                                             </View>
                                         </View>
-                                    ) : (
-                                        <View style={styles.todaySetRow}>
-                                            <View>
-                                                <Text style={styles.todaySetText}>
-                                                    Set {index + 1}: {isBarbell
-                                                        ? formatWeight(totalBarbellWeight(set.weight), units)
-                                                        : isBodyweight
-                                                            ? (set.weight === 0 ? 'BW' : 'BW + ' + formatWeight(set.weight, units))
-                                                            : formatWeight(set.weight, units)
-                                                    } × {set.reps} reps
-                                                    {set.to_failure === 1 ? ' · failure' : ''}
-                                                </Text>
-                                                {set.note ? <Text style={styles.todaySetNote}>"{set.note}"</Text> : null}
-                                            </View>
-                                            <Pressable style={styles.rowEditBtn} onPress={() => startEditing(set)}>
-                                                <Text style={styles.rowEditText}>Edit</Text>
+
+                                        <Pressable
+                                            style={[styles.failureChip, editFailure && styles.failureChipActive]}
+                                            onPress={() => setEditFailure(f => !f)}
+                                        >
+                                            <Text style={[styles.failureChipText, editFailure && styles.failureChipTextActive]}>
+                                                {editFailure ? '✓ To failure' : 'To failure'}
+                                            </Text>
+                                        </Pressable>
+
+                                        <View style={styles.inlineEditActions}>
+                                            <Pressable style={styles.inlineDeleteBtn} onPress={() => removeSet(set.id)}>
+                                                <Text style={styles.inlineDeleteText}>Delete</Text>
+                                            </Pressable>
+                                            <Pressable style={styles.inlineCancelBtn} onPress={() => setEditingSetId(null)}>
+                                                <Text style={styles.inlineCancelText}>Cancel</Text>
+                                            </Pressable>
+                                            <Pressable style={styles.inlineSaveBtn} onPress={() => saveEditedSet(set.id)}>
+                                                <Text style={styles.inlineSaveText}>Save</Text>
                                             </Pressable>
                                         </View>
-                                    )}
-                                </View>
-                            )
-                        })}
-                    </View>
-                )}
-
-                {isDoneForToday && !showExtraSet && (
-                    <View style={styles.doneCard}>
-                        <Text style={styles.doneTitle}>Completed today</Text>
-                        <Text style={styles.doneSub}>
-                            You already logged {setsLoggedToday} set{setsLoggedToday === 1 ? '' : 's'} of {name} today.
-                        </Text>
-                        <Pressable style={styles.doneBtn} onPress={() => setShowExtraSet(true)}>
-                            <Text style={styles.doneBtnText}>Log an extra set anyway</Text>
-                        </Pressable>
-                        <Pressable style={styles.doneBtnSecondary} onPress={() => router.back()}>
-                            <Text style={styles.doneBtnSecondaryText}>Back to exercises</Text>
-                        </Pressable>
-                    </View>
-                )}
-
-                {(!isDoneForToday || showExtraSet) && suggestion && (
-                    <View style={styles.suggestionCard}>
-                        <Text style={styles.suggestionReason}>{suggestion.reason}</Text>
-                        {suggestion.suggestedWeights.length > 0 && (
-                            <Text style={styles.suggestionWeights}>
-                                Suggested: {suggestion.suggestedWeights.map(w =>
-                                    isBarbell ? formatWeight(totalBarbellWeight(w), units) : formatWeight(w, units)
-                                ).join(' → ')}
-                            </Text>
-                        )}
-                    </View>
-                )}
-
-                {(!isDoneForToday || showExtraSet) && (
-                    <>
-                        {(restActive || restFinished) && (
-                            <View style={[styles.timerCard, restFinished && styles.timerCardDone]}>
-                                {restFinished ? (
-                                    <Text style={styles.timerDoneText}>Rest complete — go!</Text>
+                                    </View>
                                 ) : (
-                                    <>
-                                        <View style={styles.timerTop}>
-                                            <Text style={styles.timerLabel}>Resting</Text>
-                                            <Text style={styles.timerCount}>{restLabel}</Text>
+                                    <View style={styles.todaySetRow}>
+                                        <View>
+                                            <Text style={styles.todaySetText}>
+                                                Set {index + 1}: {isBarbell
+                                                    ? formatWeight(totalBarbellWeight(set.weight), units)
+                                                    : isBodyweight
+                                                        ? (set.weight === 0 ? 'BW' : 'BW + ' + formatWeight(set.weight, units))
+                                                        : formatWeight(set.weight, units)
+                                                } × {set.reps} reps
+                                                {set.to_failure === 1 ? ' · failure' : ''}
+                                            </Text>
+                                            {set.note ? <Text style={styles.todaySetNote}>"{set.note}"</Text> : null}
                                         </View>
-
-                                        <View style={styles.timerBar}>
-                                            <View style={[styles.timerBarFill, { width: `${restProgress * 100}%` }]} />
-                                        </View>
-
-                                        <View style={styles.timerActions}>
-                                            <Pressable style={styles.timerBtn} onPress={() => addTime(-15)}>
-                                                <Text style={styles.timerBtnText}>−15s</Text>
-                                            </Pressable>
-                                            <Pressable style={styles.timerBtn} onPress={() => addTime(15)}>
-                                                <Text style={styles.timerBtnText}>+15s</Text>
-                                            </Pressable>
-                                            <Pressable style={[styles.timerBtn, styles.timerSkip]} onPress={skipRest}>
-                                                <Text style={[styles.timerBtnText, styles.timerSkipText]}>Skip</Text>
-                                            </Pressable>
-                                        </View>
-                                    </>
+                                        <Pressable style={styles.rowEditBtn} onPress={() => startEditing(set)}>
+                                            <Text style={styles.rowEditText}>Edit</Text>
+                                        </Pressable>
+                                    </View>
                                 )}
                             </View>
-                        )}
+                        )
+                    })}
+                </View>
+            )}
 
-                        <View style={styles.row}>
-                            <Text style={styles.label}>
-                                {isBodyweight
-                                    ? 'Weight'
-                                    : isBarbell
-                                        ? 'Weight per side'
-                                        : 'Weight'}
-                            </Text>
+            {isDoneForToday && !showExtraSet && (
+                <View style={styles.doneCard}>
+                    <Text style={styles.doneTitle}>Completed today</Text>
+                    <Text style={styles.doneSub}>
+                        You already logged {setsLoggedToday} set{setsLoggedToday === 1 ? '' : 's'} of {name} today.
+                    </Text>
+                    <Pressable style={styles.doneBtn} onPress={() => setShowExtraSet(true)}>
+                        <Text style={styles.doneBtnText}>Log an extra set anyway</Text>
+                    </Pressable>
+                    <Pressable style={styles.doneBtnSecondary} onPress={() => router.back()}>
+                        <Text style={styles.doneBtnSecondaryText}>Back to exercises</Text>
+                    </Pressable>
+                </View>
+            )}
 
-                            {isBodyweight && (
-                                <Pressable
-                                    style={[styles.bwToggle, isBW && styles.bwToggleActive]}
-                                    onPress={() => {
-                                        setIsBW(b => !b)
-                                        setWeight(0)
-                                    }}
-                                >
-                                    <Text style={[styles.bwToggleText, isBW && styles.bwToggleTextActive]}>
-                                        {isBW ? '✓ Bodyweight' : 'Bodyweight'}
-                                    </Text>
-                                </Pressable>
-                            )}
+            {(!isDoneForToday || showExtraSet) && suggestion && (
+                <View style={styles.suggestionCard}>
+                    <Text style={styles.suggestionReason}>{suggestion.reason}</Text>
+                    {suggestion.suggestedWeights.length > 0 && (
+                        <Text style={styles.suggestionWeights}>
+                            Suggested: {suggestion.suggestedWeights.map(w =>
+                                isBarbell ? formatWeight(totalBarbellWeight(w), units) : formatWeight(w, units)
+                            ).join(' → ')}
+                        </Text>
+                    )}
+                </View>
+            )}
 
-                            {(!isBodyweight || !isBW) && (
-                                <View style={styles.stepper}>
-                                    <Pressable
-                                        style={styles.stepBtn}
-                                        onPress={() => setWeight(w => Math.max(0, w - 5))}
-                                    >
-                                        <Text style={styles.stepLabel}>−</Text>
-                                    </Pressable>
-                                    <View style={styles.weightDisplay}>
-                                        <Text style={styles.value}>{displayWeight}</Text>
-                                        {isBarbell && (
-                                            <Text style={styles.perSide}>{formatWeight(weight, units)} per side</Text>
-                                        )}
+            {(!isDoneForToday || showExtraSet) && (
+                <>
+                    {(restActive || restFinished) && (
+                        <View style={[styles.timerCard, restFinished && styles.timerCardDone]}>
+                            {restFinished ? (
+                                <Text style={styles.timerDoneText}>Rest complete — go!</Text>
+                            ) : (
+                                <>
+                                    <View style={styles.timerTop}>
+                                        <Text style={styles.timerLabel}>Resting</Text>
+                                        <Text style={styles.timerCount}>{restLabel}</Text>
                                     </View>
-                                    <Pressable
-                                        style={styles.stepBtn}
-                                        onPress={() => setWeight(w => w + 5)}
-                                    >
-                                        <Text style={styles.stepLabel}>+</Text>
-                                    </Pressable>
-                                </View>
-                            )}
 
-                            {isBarbell && plates.length > 0 && units === 'lbs' && !isBW && (
-                                <View style={styles.plateRow}>
-                                    <Text style={styles.plateLabel}>Plates each side: </Text>
-                                    <Text style={styles.plateValue}>{plates.join(' + ')} lbs</Text>
-                                </View>
+                                    <View style={styles.timerBar}>
+                                        <View style={[styles.timerBarFill, { width: `${restProgress * 100}%` }]} />
+                                    </View>
+
+                                    <View style={styles.timerActions}>
+                                        <Pressable style={styles.timerBtn} onPress={() => addTime(-15)}>
+                                            <Text style={styles.timerBtnText}>−15s</Text>
+                                        </Pressable>
+                                        <Pressable style={styles.timerBtn} onPress={() => addTime(15)}>
+                                            <Text style={styles.timerBtnText}>+15s</Text>
+                                        </Pressable>
+                                        <Pressable style={[styles.timerBtn, styles.timerSkip]} onPress={skipRest}>
+                                            <Text style={[styles.timerBtnText, styles.timerSkipText]}>Skip</Text>
+                                        </Pressable>
+                                    </View>
+                                </>
                             )}
                         </View>
+                    )}
 
-                        <View style={styles.row}>
-                            <Text style={styles.label}>Reps</Text>
+                    <View style={styles.row}>
+                        <Text style={styles.label}>
+                            {isBodyweight
+                                ? 'Weight'
+                                : isBarbell
+                                    ? 'Weight per side'
+                                    : 'Weight'}
+                        </Text>
+
+                        {isBodyweight && (
+                            <Pressable
+                                style={[styles.bwToggle, isBW && styles.bwToggleActive]}
+                                onPress={() => {
+                                    setIsBW(b => !b)
+                                    setWeight(0)
+                                }}
+                            >
+                                <Text style={[styles.bwToggleText, isBW && styles.bwToggleTextActive]}>
+                                    {isBW ? '✓ Bodyweight' : 'Bodyweight'}
+                                </Text>
+                            </Pressable>
+                        )}
+
+                        {(!isBodyweight || !isBW) && (
                             <View style={styles.stepper}>
-                                <Pressable style={styles.stepBtn} onPress={() => setReps(r => Math.max(1, r - 1))}>
+                                <Pressable
+                                    style={styles.stepBtn}
+                                    onPress={() => setWeight(w => Math.max(0, w - 5))}
+                                >
                                     <Text style={styles.stepLabel}>−</Text>
                                 </Pressable>
-                                <Text style={styles.value}>{reps}</Text>
-                                <Pressable style={styles.stepBtn} onPress={() => setReps(r => r + 1)}>
+                                <View style={styles.weightDisplay}>
+                                    <Text style={styles.value}>{displayWeight}</Text>
+                                    {isBarbell && (
+                                        <Text style={styles.perSide}>{formatWeight(weight, units)} per side</Text>
+                                    )}
+                                </View>
+                                <Pressable
+                                    style={styles.stepBtn}
+                                    onPress={() => setWeight(w => w + 5)}
+                                >
                                     <Text style={styles.stepLabel}>+</Text>
                                 </Pressable>
                             </View>
-                        </View>
-
-                        <View style={styles.chipRow}>
-                            <Pressable
-                                style={[styles.failureChip, toFailure && styles.failureChipActive]}
-                                onPress={() => setToFailure(f => !f)}
-                            >
-                                <Text style={[styles.failureChipText, toFailure && styles.failureChipTextActive]}>
-                                    {toFailure ? '✓ To failure' : 'To failure'}
-                                </Text>
-                            </Pressable>
-
-                            {!noteExpanded && (
-                                <Pressable style={styles.noteChip} onPress={() => setNoteExpanded(true)}>
-                                    <Text style={styles.noteChipText}>+ Note</Text>
-                                </Pressable>
-                            )}
-                        </View>
-
-                        {noteExpanded && (
-                            <View style={styles.noteRow}>
-                                <TextInput
-                                    style={styles.noteInput}
-                                    placeholder="Add a note... (optional)"
-                                    placeholderTextColor={colors.textMuted}
-                                    value={note}
-                                    onChangeText={setNote}
-                                    multiline
-                                    autoFocus
-                                />
-                            </View>
                         )}
 
-                        <Pressable style={styles.logBtn} onPress={handleLog}>
-                            <Text style={styles.logBtnText}>
-                                {isDoneForToday && showExtraSet
-                                    ? 'Log extra set'
-                                    : currentSet < setCount
-                                        ? `Log set ${currentSet} →`
-                                        : 'Log final set'}
+                        {isBarbell && plates.length > 0 && units === 'lbs' && !isBW && (
+                            <View style={styles.plateRow}>
+                                <Text style={styles.plateLabel}>Plates each side: </Text>
+                                <Text style={styles.plateValue}>{plates.join(' + ')} lbs</Text>
+                            </View>
+                        )}
+                    </View>
+
+                    <View style={styles.row}>
+                        <Text style={styles.label}>Reps</Text>
+                        <View style={styles.stepper}>
+                            <Pressable style={styles.stepBtn} onPress={() => setReps(r => Math.max(1, r - 1))}>
+                                <Text style={styles.stepLabel}>−</Text>
+                            </Pressable>
+                            <Text style={styles.value}>{reps}</Text>
+                            <Pressable style={styles.stepBtn} onPress={() => setReps(r => r + 1)}>
+                                <Text style={styles.stepLabel}>+</Text>
+                            </Pressable>
+                        </View>
+                    </View>
+
+                    <View style={styles.chipRow}>
+                        <Pressable
+                            style={[styles.failureChip, toFailure && styles.failureChipActive]}
+                            onPress={() => setToFailure(f => !f)}
+                        >
+                            <Text style={[styles.failureChipText, toFailure && styles.failureChipTextActive]}>
+                                {toFailure ? '✓ To failure' : 'To failure'}
                             </Text>
                         </Pressable>
-                    </>
-                )}
 
-                {history.length > 0 && (
-                    <View style={styles.history}>
-                        <Text style={styles.historyTitle}>Past history</Text>
-                        {history.map(set => (
-                            <View key={set.id} style={styles.historyRow}>
-                                <Text style={styles.historyText}>
-                                    {isBarbell
-                                        ? formatWeight(totalBarbellWeight(set.weight), units)
-                                        : isBodyweight
-                                            ? (set.weight === 0 ? 'BW' : 'BW + ' + formatWeight(set.weight, units))
-                                            : formatWeight(set.weight, units)
-                                    } × {set.reps}
-                                    {set.to_failure === 1 ? ' · failure' : ''}
-                                    {set.note ? ` · "${set.note}"` : ''}
-                                </Text>
-                                <Text style={styles.historyDate}>
-                                    {new Date(set.logged_at).toLocaleDateString()}
-                                </Text>
-                            </View>
-                        ))}
+                        {!noteExpanded && (
+                            <Pressable style={styles.noteChip} onPress={() => setNoteExpanded(true)}>
+                                <Text style={styles.noteChipText}>+ Note</Text>
+                            </Pressable>
+                        )}
                     </View>
-                )}
-            </ScrollView>
 
-            <WorkoutCompleteModal
-                visible={!!completeModal}
-                day={completeModal?.day ?? ''}
-                exercises={completeModal?.exercises ?? []}
-                duration={completeModal?.duration ?? '0m'}
-                onDone={() => {
-                    setCompleteModal(null)
-                    router.back()
-                }}
-            />
-        </>
+                    {noteExpanded && (
+                        <View style={styles.noteRow}>
+                            <TextInput
+                                style={styles.noteInput}
+                                placeholder="Add a note... (optional)"
+                                placeholderTextColor={colors.textMuted}
+                                value={note}
+                                onChangeText={setNote}
+                                multiline
+                                autoFocus
+                            />
+                        </View>
+                    )}
+
+                    <Pressable style={styles.logBtn} onPress={handleLog}>
+                        <Text style={styles.logBtnText}>
+                            {isDoneForToday && showExtraSet
+                                ? 'Log extra set'
+                                : currentSet < setCount
+                                    ? `Log set ${currentSet} →`
+                                    : 'Log final set'}
+                        </Text>
+                    </Pressable>
+                </>
+            )}
+
+            {history.length > 0 && (
+                <View style={styles.history}>
+                    <Text style={styles.historyTitle}>Past history</Text>
+                    {history.map(set => (
+                        <View key={set.id} style={styles.historyRow}>
+                            <Text style={styles.historyText}>
+                                {isBarbell
+                                    ? formatWeight(totalBarbellWeight(set.weight), units)
+                                    : isBodyweight
+                                        ? (set.weight === 0 ? 'BW' : 'BW + ' + formatWeight(set.weight, units))
+                                        : formatWeight(set.weight, units)
+                                } × {set.reps}
+                                {set.to_failure === 1 ? ' · failure' : ''}
+                                {set.note ? ` · "${set.note}"` : ''}
+                            </Text>
+                            <Text style={styles.historyDate}>
+                                {new Date(set.logged_at).toLocaleDateString()}
+                            </Text>
+                        </View>
+                    ))}
+                </View>
+            )}
+        </ScrollView>
     )
 }
 

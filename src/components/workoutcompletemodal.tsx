@@ -1,10 +1,23 @@
-import React, { useRef } from 'react'
-import { Modal, View, Text, StyleSheet, Pressable } from 'react-native'
+import React, { useRef, useState, useEffect } from 'react'
+import {
+    Modal,
+    View,
+    Text,
+    StyleSheet,
+    Pressable,
+    ScrollView,
+    Dimensions,
+    NativeSyntheticEvent,
+    NativeScrollEvent,
+} from 'react-native'
 import ViewShot from 'react-native-view-shot'
 import * as Sharing from 'expo-sharing'
 import { Ionicons } from '@expo/vector-icons'
 import { useTheme } from '@/context/themecontext'
 import type { ThemeColors } from '@/utils/theme'
+
+const SCREEN_WIDTH = Dimensions.get('window').width
+const CARD_WIDTH = Math.min(SCREEN_WIDTH - 40, 340)
 
 export interface ExerciseSummary {
     name: string
@@ -12,46 +25,62 @@ export interface ExerciseSummary {
     weight?: string | number
 }
 
+export interface WorkoutSessionSummary {
+    title: string
+    subtitle?: string
+    exercises: ExerciseSummary[]
+    duration: string
+    totalVolume?: string
+}
+
 export interface WorkoutCompleteModalProps {
     visible: boolean
-    day: string
-    exercises: ExerciseSummary[]
-    duration?: string
-    totalVolume?: string
+    sessions: WorkoutSessionSummary[]
     onDone: () => void
 }
 
 export function WorkoutCompleteModal({
     visible,
-    day,
-    exercises,
-    duration = '0m',
-    totalVolume = '0 lbs',
+    sessions,
     onDone,
 }: WorkoutCompleteModalProps) {
     const { colors } = useTheme()
     const styles = makeStyles(colors)
-    
-    // Ref for ViewShot to capture the card view
-    const viewShotRef = useRef<any>(null)
 
-    const totalSets = exercises.reduce((acc, curr) => acc + (curr.sets || 0), 0)
+    const [activeIndex, setActiveIndex] = useState(0)
+    const viewShotRefs = useRef<Record<number, any>>({})
+
+    useEffect(() => {
+        if (visible) {
+            setActiveIndex(0)
+        }
+    }, [visible, sessions])
+
+    if (sessions.length === 0) return null
+
+    const hasMultiple = sessions.length > 1
+
+    function handleMomentumEnd(e: NativeSyntheticEvent<NativeScrollEvent>) {
+        const offsetX = e.nativeEvent.contentOffset.x
+        const index = Math.round(offsetX / CARD_WIDTH)
+        if (index >= 0 && index < sessions.length) {
+            setActiveIndex(index)
+        }
+    }
 
     async function handleShare() {
         try {
-            if (!viewShotRef.current?.capture) return
+            const currentShot = viewShotRefs.current[activeIndex]
+            if (!currentShot?.capture) return
 
-            // 1. Capture the view as a image file
-            const uri = await viewShotRef.current.capture()
+            const uri = await currentShot.capture()
 
-            // 2. Check if sharing is available on the device
             const isAvailable = await Sharing.isAvailableAsync()
             if (!isAvailable) {
                 alert('Sharing is not supported on this device')
                 return
             }
 
-            // 3. Share the captured image URI
             await Sharing.shareAsync(uri, {
                 mimeType: 'image/png',
                 dialogTitle: 'Share Workout Summary',
@@ -69,63 +98,105 @@ export function WorkoutCompleteModal({
             onRequestClose={onDone}
         >
             <View style={styles.overlay}>
-                {/* ViewShot wraps the visual card so buttons are excluded if desired */}
-                <ViewShot
-                    ref={viewShotRef}
-                    options={{ format: 'png', quality: 0.9 }}
-                    style={styles.container}
-                >
-                    {/* Header Icon */}
-                    <View style={styles.iconWrapper}>
-                        <Ionicons name="trophy-outline" size={36} color={colors.accent} />
-                    </View>
+                <Pressable style={StyleSheet.absoluteFill} onPress={onDone} />
 
-                    <Text style={styles.title}>Workout Complete!</Text>
-                    <Text style={styles.subtitle}>{day}</Text>
+                <View style={[styles.carouselWrapper, { width: CARD_WIDTH }]}>
+                    <ScrollView
+                        horizontal
+                        pagingEnabled
+                        showsHorizontalScrollIndicator={false}
+                        onMomentumScrollEnd={handleMomentumEnd}
+                        scrollEnabled={hasMultiple}
+                    >
+                        {sessions.map((session, sIdx) => {
+                            const totalSets = session.exercises.reduce(
+                                (acc, curr) => acc + (curr.sets || 0),
+                                0
+                            )
 
-                    {/* Stats Grid */}
-                    <View style={styles.statsGrid}>
-                        <View style={styles.statBox}>
-                            <Ionicons name="time-outline" size={18} color={colors.textSecondary} />
-                            <Text style={styles.statValue}>{duration}</Text>
-                            <Text style={styles.statLabel}>Duration</Text>
-                        </View>
+                            return (
+                                <View key={sIdx} style={{ width: CARD_WIDTH }}>
+                                    <ViewShot
+                                        ref={ref => {
+                                            viewShotRefs.current[sIdx] = ref
+                                        }}
+                                        options={{ format: 'png', quality: 0.9 }}
+                                        style={styles.container}
+                                    >
+                                        <View style={styles.iconWrapper}>
+                                            <Ionicons name="trophy-outline" size={36} color={colors.accent} />
+                                        </View>
 
-                        <View style={styles.statBox}>
-                            <Ionicons name="layers-outline" size={18} color={colors.textSecondary} />
-                            <Text style={styles.statValue}>{totalSets}</Text>
-                            <Text style={styles.statLabel}>Total Sets</Text>
-                        </View>
+                                        <Text style={styles.title}>{session.title}</Text>
+                                        {session.subtitle ? (
+                                            <Text style={styles.subtitle}>{session.subtitle}</Text>
+                                        ) : (
+                                            <View style={{ height: 16 }} />
+                                        )}
 
-                        <View style={styles.statBox}>
-                            <Ionicons name="barbell-outline" size={18} color={colors.textSecondary} />
-                            <Text style={styles.statValue}>{exercises.length}</Text>
-                            <Text style={styles.statLabel}>Exercises</Text>
-                        </View>
-                    </View>
+                                        {/* Stats Grid */}
+                                        <View style={styles.statsGrid}>
+                                            <View style={styles.statBox}>
+                                                <Ionicons name="time-outline" size={18} color={colors.textSecondary} />
+                                                <Text style={styles.statValue}>{session.duration}</Text>
+                                                <Text style={styles.statLabel}>Duration</Text>
+                                            </View>
 
-                    {/* Exercise Breakdown */}
-                    <View style={styles.exerciseList}>
-                        {exercises.slice(0, 4).map((item, index) => (
-                            <View key={index} style={styles.exerciseRow}>
-                                <Text style={styles.exerciseName} numberOfLines={1}>
-                                    {item.name}
-                                </Text>
-                                <Text style={styles.exerciseSets}>
-                                    {item.sets} {item.sets === 1 ? 'set' : 'sets'}
-                                </Text>
-                            </View>
+                                            <View style={styles.statBox}>
+                                                <Ionicons name="layers-outline" size={18} color={colors.textSecondary} />
+                                                <Text style={styles.statValue}>{totalSets}</Text>
+                                                <Text style={styles.statLabel}>Total Sets</Text>
+                                            </View>
+
+                                            <View style={styles.statBox}>
+                                                <Ionicons name="barbell-outline" size={18} color={colors.textSecondary} />
+                                                <Text style={styles.statValue}>{session.exercises.length}</Text>
+                                                <Text style={styles.statLabel}>Exercises</Text>
+                                            </View>
+                                        </View>
+
+                                        {/* Exercise Breakdown */}
+                                        <View style={styles.exerciseList}>
+                                            {session.exercises.slice(0, 5).map((item, index) => (
+                                                <View key={index} style={styles.exerciseRow}>
+                                                    <Text style={styles.exerciseName} numberOfLines={1}>
+                                                        {item.name}
+                                                    </Text>
+                                                    <Text style={styles.exerciseSets}>
+                                                        {item.sets} {item.sets === 1 ? 'set' : 'sets'}
+                                                    </Text>
+                                                </View>
+                                            ))}
+                                            {session.exercises.length > 5 && (
+                                                <Text style={styles.moreExercisesText}>
+                                                    + {session.exercises.length - 5} more exercise{session.exercises.length - 5 > 1 ? 's' : ''}
+                                                </Text>
+                                            )}
+                                        </View>
+                                    </ViewShot>
+                                </View>
+                            )
+                        })}
+                    </ScrollView>
+                </View>
+
+                {/* Pagination Dots when multiple sessions exist on the same day */}
+                {hasMultiple && (
+                    <View style={styles.paginationRow}>
+                        {sessions.map((_, idx) => (
+                            <View
+                                key={idx}
+                                style={[
+                                    styles.dot,
+                                    idx === activeIndex && styles.dotActive,
+                                ]}
+                            />
                         ))}
-                        {exercises.length > 4 && (
-                            <Text style={styles.moreExercisesText}>
-                                + {exercises.length - 4} more exercise{exercises.length - 4 > 1 ? 's' : ''}
-                            </Text>
-                        )}
                     </View>
-                </ViewShot>
+                )}
 
-                {/* Buttons are placed outside ViewShot so they aren't in the shared image */}
-                <View style={styles.buttonContainer}>
+                {/* Action Buttons */}
+                <View style={[styles.buttonContainer, { width: CARD_WIDTH }]}>
                     <Pressable style={styles.shareBtn} onPress={handleShare}>
                         <Ionicons name="share-outline" size={18} color={colors.accentOnFill} />
                         <Text style={styles.shareBtnText}>Share Image</Text>
@@ -149,9 +220,12 @@ function makeStyles(colors: ThemeColors) {
             alignItems: 'center',
             padding: 20,
         },
+        carouselWrapper: {
+            borderRadius: 20,
+            overflow: 'hidden',
+        },
         container: {
             width: '100%',
-            maxWidth: 340,
             backgroundColor: colors.surface,
             borderRadius: 20,
             padding: 24,
@@ -175,7 +249,7 @@ function makeStyles(colors: ThemeColors) {
             textAlign: 'center',
         },
         subtitle: {
-            fontSize: 14,
+            fontSize: 13,
             color: colors.textSecondary,
             marginTop: 4,
             marginBottom: 20,
@@ -235,11 +309,26 @@ function makeStyles(colors: ThemeColors) {
             marginTop: 4,
             fontStyle: 'italic',
         },
+        paginationRow: {
+            flexDirection: 'row',
+            justifyContent: 'center',
+            alignItems: 'center',
+            gap: 6,
+            marginTop: 12,
+        },
+        dot: {
+            width: 7,
+            height: 7,
+            borderRadius: 4,
+            backgroundColor: 'rgba(255, 255, 255, 0.35)',
+        },
+        dotActive: {
+            width: 18,
+            backgroundColor: colors.accent,
+        },
         buttonContainer: {
-            width: '100%',
-            maxWidth: 340,
             gap: 10,
-            marginTop: 16,
+            marginTop: 14,
         },
         shareBtn: {
             flexDirection: 'row',

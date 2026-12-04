@@ -180,8 +180,9 @@ function computePRIds(sets: SetRecord[], exercises: Exercise[]): Set<number> {
     for (const set of chronological) {
         const ex = exercises.find(e => e.name === set.exercise)
         const isBodyweight = ex?.type === 'bodyweight'
+        const useRepsPR = isBodyweight && set.weight <= 0
 
-        if (isBodyweight) {
+        if (useRepsPR) {
             const priorReps = bestRepsSoFar[set.exercise] ?? -Infinity
             if (set.reps > priorReps) {
                 prIds.add(set.id)

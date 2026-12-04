@@ -2,7 +2,7 @@
   "expo": {
     "name": "GymTracker",
     "slug": "GymTracker",
-    "version": "1.2.1",
+    "version": "1.2.2",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "gymtracker",

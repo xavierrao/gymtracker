@@ -21,6 +21,7 @@ type ChartPoint = {
     setRecord: SetRecord & { calculatedE1RM: number }
     isFailure: boolean
     hasNote: boolean
+    usesE1RM: boolean
 }
 
 type ExerciseData = {
@@ -82,24 +83,28 @@ function buildChartData(
         .map(([name, exerciseSets]) => {
             const exercise = exercises.find((e: Exercise) => e.name === name)
             const isBarbell = exercise?.type === 'barbell'
-            // Bodyweight exercises are scored by reps, not by the Epley e1RM formula
             const isBodyweight = exercise?.type === 'bodyweight'
 
-            const byDate: Record<string, SetRecord & { calculatedE1RM: number }> = {}
+            const byDate: Record<
+                string,
+                SetRecord & { calculatedE1RM: number; usesE1RM: boolean }
+            > = {}
+
             for (const set of exerciseSets) {
                 const date = set.logged_at.slice(0, 10)
+                const usesE1RM = !isBodyweight || set.weight > 0
                 let score: number
-                if (isBodyweight) {
-                    score = set.reps
-                } else {
+
+                if (usesE1RM) {
                     const raw = isBarbell ? totalBarbellWeight(set.weight) : set.weight
                     const displayW = toDisplayWeight(raw, units)
                     score = calculateE1RM(displayW, set.reps)
+                } else {
+                    score = set.reps
                 }
 
-                // calculatedE1RM holds the chart score: reps for bodyweight, e1RM otherwise
                 if (!byDate[date] || score > byDate[date].calculatedE1RM) {
-                    byDate[date] = { ...set, calculatedE1RM: score }
+                    byDate[date] = { ...set, calculatedE1RM: score, usesE1RM }
                 }
             }
 
@@ -116,6 +121,7 @@ function buildChartData(
                         setRecord: bestSet,
                         isFailure,
                         hasNote,
+                        usesE1RM: bestSet.usesE1RM,
                     }
                 })
 
@@ -129,7 +135,7 @@ type TapOrigin = { x: number; y: number }
 function InfoCard({
     point,
     units,
-    isBodyweight,
+    isBarbell,
     origin,
     styles,
     colors,
@@ -137,7 +143,7 @@ function InfoCard({
 }: {
     point: ChartPoint
     units: Units
-    isBodyweight: boolean
+    isBarbell: boolean
     origin: TapOrigin
     styles: ReturnType<typeof makeStyles>
     colors: ThemeColors
@@ -206,7 +212,7 @@ function InfoCard({
                 </Pressable>
             </View>
             <View style={styles.infoCardBody}>
-                {isBodyweight ? (
+                {!point.usesE1RM ? (
                     <Text style={styles.infoCardText}>
                         {point.setRecord.reps} reps
                         {point.isFailure ? ' · Failure' : ''}
@@ -214,7 +220,12 @@ function InfoCard({
                 ) : (
                     <>
                         <Text style={styles.infoCardText}>
-                            {formatWeight(point.setRecord.weight, units)} × {point.setRecord.reps} reps
+                            {formatWeight(
+                                isBarbell
+                                    ? totalBarbellWeight(point.setRecord.weight)
+                                    : point.setRecord.weight,
+                                units
+                            )} × {point.setRecord.reps} reps
                             {point.isFailure ? ' · Failure' : ''}
                         </Text>
                         <Text style={styles.infoCardE1RM}>e1RM: {formatWeight(point.value, units)}</Text>
@@ -280,8 +291,11 @@ export default function Progress() {
     const current = data.find(d => d.name === selected)
     const chartWidth = SCREEN_WIDTH - 64
 
-    // Bodyweight scores are plain rep counts; everything else is a weight in the user's units
-    const fmtStat = (v: number) => (current?.isBodyweight ? String(v) : formatWeight(v, units))
+    // True when at least one point on this exercise uses added weight + Epley e1RM
+    const hasE1RM = current ? current.points.some(p => p.usesE1RM) : false
+
+    // Scores use e1RM (weight in user's units) when hasE1RM is true, otherwise raw reps
+    const fmtStat = (v: number) => (hasE1RM ? formatWeight(v, units) : String(v))
 
     if (data.length === 0) {
         return (
@@ -323,7 +337,7 @@ export default function Progress() {
                 <ScrollView style={styles.chartWrap}>
                     <Text style={styles.chartTitle}>{current.name}</Text>
                     <Text style={styles.chartSub}>
-                        {current.isBodyweight ? 'Best reps over time' : 'Estimated 1RM Strength over time'}
+                        {hasE1RM ? 'Estimated 1RM Strength over time' : 'Best reps over time'}
                     </Text>
 
                     {/* Fixed-height slot so the chart doesn't jump when the card appears */}
@@ -333,7 +347,7 @@ export default function Progress() {
                                 key={String(selectedPoint.setRecord.id)}
                                 point={selectedPoint}
                                 units={units}
-                                isBodyweight={current.isBodyweight}
+                                isBarbell={current.isBarbell}
                                 origin={tapOrigin.current}
                                 styles={styles}
                                 colors={colors}
@@ -370,23 +384,23 @@ export default function Progress() {
                                 onPress: () => handleDotPress(pt),
                                 ...(pt.hasNote
                                     ? {
-                                          dataPointLabelWidth: size,
-                                          // the library puts the label box's top edge at the dot's centre - 10px;
-                                          // shift it so the ring is centred on the dot
-                                          dataPointLabelShiftY: 10 - size / 2,
-                                          dataPointLabelComponent: () => (
-                                              <View
-                                                  pointerEvents="none"
-                                                  style={{
-                                                      width: size,
-                                                      height: size,
-                                                      borderRadius: pt.isFailure ? 2 : r,
-                                                      borderWidth: 2,
-                                                      borderColor: NOTE_COLOR,
-                                                  }}
-                                              />
-                                          ),
-                                      }
+                                        dataPointLabelWidth: size,
+                                        // the library puts the label box's top edge at the dot's centre - 10px;
+                                        // shift it so the ring is centred on the dot
+                                        dataPointLabelShiftY: 10 - size / 2,
+                                        dataPointLabelComponent: () => (
+                                            <View
+                                                pointerEvents="none"
+                                                style={{
+                                                    width: size,
+                                                    height: size,
+                                                    borderRadius: pt.isFailure ? 2 : r,
+                                                    borderWidth: 2,
+                                                    borderColor: NOTE_COLOR,
+                                                }}
+                                            />
+                                        ),
+                                    }
                                     : {}),
                             }
                         })
@@ -446,13 +460,17 @@ export default function Progress() {
                             <Text style={styles.statValue}>
                                 {fmtStat(current.points[0].value)}
                             </Text>
-                            <Text style={styles.statLabel}>{current.isBodyweight ? 'Starting reps' : 'Starting e1RM'}</Text>
+                            <Text style={styles.statLabel}>
+                                {hasE1RM ? 'Starting e1RM' : 'Starting reps'}
+                            </Text>
                         </View>
                         <View style={styles.stat}>
                             <Text style={styles.statValue}>
                                 {fmtStat(Math.max(...current.points.map(p => p.value)))}
                             </Text>
-                            <Text style={styles.statLabel}>{current.isBodyweight ? 'Peak reps' : 'Peak e1RM'}</Text>
+                            <Text style={styles.statLabel}>
+                                {hasE1RM ? 'Peak e1RM' : 'Peak reps'}
+                            </Text>
                         </View>
                         {(() => {
                             const first = current.points[0].value
@@ -470,14 +488,14 @@ export default function Progress() {
                         })()}
                     </View>
 
-                    {/* Epley Formula Equation Box (not used for bodyweight exercises) */}
-                    {!current.isBodyweight && (
-                    <View style={styles.formulaBox}>
-                        <Text style={styles.formulaTitle}>EPLEY FORMULA</Text>
-                        <Text style={styles.formulaEquation}>
-                            (Estimated) e1RM = weight × (1 + reps / 30)
-                        </Text>
-                    </View>
+                    {/* Show Epley formula whenever the exercise has weighted/e1RM points */}
+                    {hasE1RM && (
+                        <View style={styles.formulaBox}>
+                            <Text style={styles.formulaTitle}>EPLEY FORMULA</Text>
+                            <Text style={styles.formulaEquation}>
+                                (Estimated) e1RM = weight × (1 + reps / 30)
+                            </Text>
+                        </View>
                     )}
                 </ScrollView>
             )}

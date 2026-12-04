@@ -62,19 +62,42 @@ function groupByDate(sets: SetRecord[], exercises: Exercise[]): GroupedSets[] {
         }))
 }
 
+function setE1RM(weight: number, reps: number): number {
+    if (reps <= 1) return weight
+    return weight * (1 + reps / 30)
+}
+
 function computePRIds(sets: SetRecord[], exercises: Exercise[]): Set<number> {
-    const chronological = [...sets].sort((a, b) => a.logged_at.localeCompare(b.logged_at))
-    const bestSoFar: Record<string, number> = {}
+    const chronological = [...sets].sort((a, b) => {
+        const byTime = a.logged_at.localeCompare(b.logged_at)
+        return byTime !== 0 ? byTime : a.id - b.id
+    })
+
+    const bestE1RMSoFar: Record<string, number> = {}
+    const bestRepsSoFar: Record<string, number> = {}
     const prIds = new Set<number>()
 
     for (const set of chronological) {
-        const w = effectiveWeight(set, exercises)
-        const prior = bestSoFar[set.exercise] ?? -Infinity
-        if (w > prior) {
-            prIds.add(set.id)
-            bestSoFar[set.exercise] = w
+        const ex = exercises.find(e => e.name === set.exercise)
+        const isBodyweight = ex?.type === 'bodyweight'
+
+        if (isBodyweight) {
+            const priorReps = bestRepsSoFar[set.exercise] ?? -Infinity
+            if (set.reps > priorReps) {
+                prIds.add(set.id)
+                bestRepsSoFar[set.exercise] = set.reps
+            }
+        } else {
+            const w = effectiveWeight(set, exercises)
+            const e1rm = setE1RM(w, set.reps)
+            const priorE1RM = bestE1RMSoFar[set.exercise] ?? -Infinity
+            if (e1rm > priorE1RM) {
+                prIds.add(set.id)
+                bestE1RMSoFar[set.exercise] = e1rm
+            }
         }
     }
+
     return prIds
 }
 

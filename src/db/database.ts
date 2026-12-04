@@ -67,11 +67,12 @@ const LIBRARY: {
       parents: [
         {
           name: 'Bench Press', variants: [
-            { name: 'Barbell Flat Bench Press', type: 'barbell' },
-            { name: 'Barbell Incline Bench Press', type: 'barbell' },
-            { name: 'Barbell Decline Bench Press', type: 'barbell' },
-            { name: 'Dumbbell Flat Press', type: 'cable' },
-            { name: 'Dumbbell Incline Press', type: 'cable' },
+            { name: 'Flat Barbell Bench Press', type: 'barbell' },
+            { name: 'Incline Barbell Bench Press', type: 'barbell' },
+            { name: 'Decline Barbell Bench Press', type: 'barbell' },
+            { name: 'Flat Dumbbell Bench Press', type: 'cable' }, // Note: type depends on your setup
+            { name: 'Incline Dumbbell Bench Press', type: 'cable' },
+            { name: 'Decline Dumbbell Bench Press', type: 'cable' },
           ]
         },
         {
@@ -188,6 +189,12 @@ const LIBRARY: {
           ]
         },
         {
+          name: 'Tricep Kickback', variants: [
+            { name: 'Dumbbell Tricep Kickback', type: 'cable' },
+            { name: 'Cable Tricep Kickback', type: 'cable' },
+          ]
+        },
+        {
           name: 'Tricep Overhead Extension', variants: [
             { name: 'Cable Tricep Overhead Extension', type: 'cable' },
             { name: 'Dumbbell Tricep Overhead Extension', type: 'cable' },
@@ -197,6 +204,12 @@ const LIBRARY: {
           name: 'Skull Crusher', variants: [
             { name: 'Barbell Skull Crusher', type: 'barbell' },
             { name: 'Dumbbell Skull Crusher', type: 'cable' },
+          ]
+        },
+        {
+          name: 'Wrist Work', variants: [
+            { name: 'Dumbbell Wrist Curl', type: 'cable' },
+            { name: 'Dumbbell Wrist Extension', type: 'cable' },
           ]
         },
         {
@@ -224,12 +237,15 @@ const LIBRARY: {
         {
           name: 'Leg Extension', variants: [
             { name: 'Leg Extension', type: 'cable' },
+            { name: 'Single Leg Leg Extension', type: 'cable' },
           ]
         },
         {
           name: 'Leg Curl', variants: [
             { name: 'Seated Leg Curl', type: 'cable' },
+            { name: 'Single Leg Seated Leg Curl', type: 'cable' },
             { name: 'Lying Leg Curl', type: 'cable' },
+            { name: 'Single Leg Lying Leg Curl', type: 'cable' },
           ]
         },
         {
@@ -278,6 +294,11 @@ const LIBRARY: {
           ]
         },
         {
+          name: 'Oblique Twist', variants: [
+            { name: 'Cable Oblique Twist', type: 'cable' },
+          ]
+        },
+        {
           name: 'Russian Twist', variants: [
             { name: 'Bodyweight Russian Twist', type: 'bodyweight' },
             { name: 'Weighted Russian Twist', type: 'cable' },
@@ -292,6 +313,7 @@ const LIBRARY: {
           name: 'Olympic Lift', variants: [
             { name: 'Clean and Press', type: 'barbell' },
             { name: 'Power Clean', type: 'barbell' },
+            { name: 'Hang Clean', type: 'barbell' },
             { name: 'Snatch', type: 'barbell' },
           ]
         },
@@ -422,6 +444,60 @@ export function setupDatabase() {
     db.execSync(`ALTER TABLE sets_v5 RENAME TO sets;`)
     setDbVersion(5)
   }
+  if (version < 6) {
+    db.execSync(`UPDATE exercises SET name = 'Flat Barbell Bench Press' WHERE name = 'Barbell Flat Bench Press'`)
+    db.execSync(`UPDATE exercises SET name = 'Incline Barbell Bench Press' WHERE name = 'Barbell Incline Bench Press'`)
+    db.execSync(`UPDATE exercises SET name = 'Decline Barbell Bench Press' WHERE name = 'Barbell Decline Bench Press'`)
+    db.execSync(`UPDATE exercises SET name = 'Flat Dumbbell Bench Press' WHERE name = 'Dumbbell Flat Press'`)
+    db.execSync(`UPDATE exercises SET name = 'Incline Dumbbell Bench Press' WHERE name = 'Dumbbell Incline Press'`)
+
+    db.execSync(`UPDATE sets SET exercise = 'Flat Barbell Bench Press' WHERE exercise = 'Barbell Flat Bench Press'`)
+    db.execSync(`UPDATE sets SET exercise = 'Incline Barbell Bench Press' WHERE exercise = 'Barbell Incline Bench Press'`)
+    db.execSync(`UPDATE sets SET exercise = 'Decline Barbell Bench Press' WHERE exercise = 'Barbell Decline Bench Press'`)
+    db.execSync(`UPDATE sets SET exercise = 'Flat Dumbbell Bench Press' WHERE exercise = 'Dumbbell Flat Press'`)
+    db.execSync(`UPDATE sets SET exercise = 'Incline Dumbbell Bench Press' WHERE exercise = 'Dumbbell Incline Press'`)
+
+    setDbVersion(6)
+  }
+  if (version < 7) {
+    const renames: [oldName: string, newName: string][] = [
+      ['Barbell Flat Bench Press', 'Flat Barbell Bench Press'],
+      ['Barbell Incline Bench Press', 'Incline Barbell Bench Press'],
+      ['Barbell Decline Bench Press', 'Decline Barbell Bench Press'],
+      ['Dumbbell Flat Press', 'Flat Dumbbell Bench Press'],
+      ['Dumbbell Incline Press', 'Incline Dumbbell Bench Press'],
+    ]
+
+    for (const [oldName, newName] of renames) {
+      db.runSync('UPDATE library_variants SET name = ? WHERE name = ?', [newName, oldName])
+      db.runSync('UPDATE exercises SET name = ? WHERE name = ?', [newName, oldName])
+      db.runSync('UPDATE sets SET exercise = ? WHERE exercise = ?', [newName, oldName])
+    }
+
+    const ensuredVariants: {
+      name: string
+      parent: string
+      muscleGroup: string
+      type: ExerciseType
+    }[] = [
+        { name: 'Hang Clean', parent: 'Olympic Lift', muscleGroup: 'Compound', type: 'barbell' },
+        { name: 'Cable Oblique Twist', parent: 'Oblique Twist', muscleGroup: 'Core', type: 'cable' },
+        { name: 'Single Leg Seated Leg Curl', parent: 'Leg Curl', muscleGroup: 'Legs', type: 'cable' },
+        { name: 'Single Leg Lying Leg Curl', parent: 'Leg Curl', muscleGroup: 'Legs', type: 'cable' },
+        { name: 'Single Leg Leg Extension', parent: 'Leg Extension', muscleGroup: 'Legs', type: 'cable' },
+        { name: 'Dumbbell Wrist Curl', parent: 'Wrist Work', muscleGroup: 'Arms', type: 'cable' },
+        { name: 'Dumbbell Wrist Extension', parent: 'Wrist Work', muscleGroup: 'Arms', type: 'cable' },
+        { name: 'Dumbbell Tricep Kickback', parent: 'Tricep Kickback', muscleGroup: 'Arms', type: 'cable' },
+        { name: 'Cable Tricep Kickback', parent: 'Tricep Kickback', muscleGroup: 'Arms', type: 'cable' },
+      ]
+
+    for (const v of ensuredVariants) {
+      ensureLibraryVariant(v.name, v.parent, v.muscleGroup, v.type)
+      db.runSync('UPDATE exercises SET type = ? WHERE name = ?', [v.type, v.name])
+    }
+
+    setDbVersion(7)
+  }
 }
 
 function fixUTCTimestamps() {
@@ -479,6 +555,42 @@ function seedLibrary() {
       }
     }
   }
+}
+
+function ensureLibraryVariant(
+  variantName: string,
+  parentName: string,
+  muscleGroup: string,
+  type: ExerciseType
+) {
+  const existing = db.getFirstSync<{ id: number }>(
+    'SELECT id FROM library_variants WHERE name = ? LIMIT 1',
+    [variantName]
+  )
+  if (existing) {
+    db.runSync(
+      'UPDATE library_variants SET type = ? WHERE id = ?',
+      [type, existing.id]
+    )
+    return
+  }
+
+  let parent = db.getFirstSync<{ id: number }>(
+    'SELECT id FROM library_parents WHERE name = ? AND muscle_group = ? LIMIT 1',
+    [parentName, muscleGroup]
+  )
+  if (!parent) {
+    const res = db.runSync(
+      'INSERT INTO library_parents (name, muscle_group) VALUES (?, ?)',
+      [parentName, muscleGroup]
+    )
+    parent = { id: res.lastInsertRowId }
+  }
+
+  db.runSync(
+    'INSERT INTO library_variants (parent_id, name, type) VALUES (?, ?, ?)',
+    [parent.id, variantName, type]
+  )
 }
 
 function localISOString(): string {
@@ -719,6 +831,25 @@ export function logSet(
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
     [exerciseId, exerciseName, weight, reps, toFailure ? 1 : 0, note, localISOString()]
   )
+}
+
+export function moveSet(setId: number, targetExerciseName: string) {
+  const matchingExercise = db.getFirstSync<{ id: number }>(
+    'SELECT id FROM exercises WHERE name = ? LIMIT 1',
+    [targetExerciseName]
+  )
+
+  if (matchingExercise) {
+    db.runSync(
+      'UPDATE sets SET exercise = ?, exercise_id = ? WHERE id = ?',
+      [targetExerciseName, matchingExercise.id, setId]
+    )
+  } else {
+    db.runSync(
+      'UPDATE sets SET exercise = ? WHERE id = ?',
+      [targetExerciseName, setId]
+    )
+  }
 }
 
 export function updateSet(id: number, weight: number, reps: number, toFailure: boolean) {

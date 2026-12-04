@@ -1,9 +1,18 @@
 import React, { useState, useCallback } from 'react'
-import { View, Pressable, Text, StyleSheet, ScrollView } from 'react-native'
+import { View, Pressable, Text, StyleSheet, ScrollView, Modal } from 'react-native'
 import { useFocusEffect } from 'expo-router'
 import Feather from '@expo/vector-icons/Feather'
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
-import { getAllSets, getExercises, totalBarbellWeight, type SetRecord, type Exercise } from '@/db/database'
+import {
+    getAllSets,
+    getExercises,
+    getLibraryParents,
+    getLibraryVariants,
+    moveSet,
+    totalBarbellWeight,
+    type SetRecord,
+    type Exercise,
+} from '@/db/database'
 import { getUnits, formatWeight, localDateKey, type Units } from '@/utils/settings'
 import { useTheme } from '@/context/themecontext'
 import type { ThemeColors } from '@/utils/theme'
@@ -75,13 +84,6 @@ function buildSessionsForGroup(
             clusters[clusters.length - 1].push(chronological[i])
         }
     }
-
-    const fullDateTitle = parseDateKey(group.dateKey).toLocaleDateString('en-US', {
-        weekday: 'short',
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-    })
 
     return clusters.map((cluster, idx) => {
         const firstTime = new Date(cluster[0].logged_at)
@@ -225,18 +227,50 @@ export default function HistoryTab() {
     const [units, setUnits] = useState<Units>('lbs')
     const [allSets, setAllSets] = useState<SetRecord[]>([])
     const [selectedSessions, setSelectedSessions] = useState<WorkoutSessionSummary[] | null>(null)
+    const [movingSet, setMovingSet] = useState<SetRecord | null>(null)
+    const [availableExerciseNames, setAvailableExerciseNames] = useState<string[]>([])
+
+    const reloadHistory = useCallback(() => {
+        const sets = getAllSets()
+        const exs = getExercises()
+
+        const variantNames: string[] = []
+        for (const parent of getLibraryParents()) {
+            for (const variant of getLibraryVariants(parent.id)) {
+                variantNames.push(variant.name)
+            }
+        }
+
+        const allNames = Array.from(
+            new Set([
+                ...exs.map(e => e.name),
+                ...variantNames,
+                ...sets.map(s => s.exercise),
+            ])
+        ).sort((a, b) => a.localeCompare(b))
+
+        setAllSets(sets)
+        setGroups(groupByDate(sets, exs))
+        setExercises(exs)
+        setPrIds(computePRIds(sets, exs))
+        setAvailableExerciseNames(allNames)
+    }, [])
 
     useFocusEffect(
         useCallback(() => {
-            const sets = getAllSets()
-            const exs = getExercises()
-            setAllSets(sets)
-            setGroups(groupByDate(sets, exs))
-            setExercises(exs)
-            setPrIds(computePRIds(sets, exs))
+            reloadHistory()
             getUnits().then(setUnits)
-        }, [])
+        }, [reloadHistory])
     )
+
+    const handleConfirmMove = (targetExerciseName: string) => {
+        if (!movingSet) return
+        if (targetExerciseName !== movingSet.exercise) {
+            moveSet(movingSet.id, targetExerciseName)
+            reloadHistory()
+        }
+        setMovingSet(null)
+    }
 
     return (
         <View style={styles.outer}>
@@ -330,6 +364,17 @@ export default function HistoryTab() {
                                                     minute: '2-digit',
                                                 })}
                                             </Text>
+                                            <Pressable
+                                                hitSlop={8}
+                                                style={styles.moveBtn}
+                                                onPress={() => setMovingSet(set)}
+                                            >
+                                                <Feather
+                                                    name="corner-up-right"
+                                                    size={14}
+                                                    color={colors.textMuted}
+                                                />
+                                            </Pressable>
                                         </View>
                                     </View>
                                 ))}
@@ -344,6 +389,55 @@ export default function HistoryTab() {
                 sessions={selectedSessions ?? []}
                 onDone={() => setSelectedSessions(null)}
             />
+
+            {/* Move Set Picker Modal */}
+            <Modal
+                visible={!!movingSet}
+                transparent
+                animationType="slide"
+                onRequestClose={() => setMovingSet(null)}
+            >
+                <View style={styles.modalOverlay}>
+                    <Pressable
+                        style={StyleSheet.absoluteFill}
+                        onPress={() => setMovingSet(null)}
+                    />
+                    <View style={styles.sheet}>
+                        <View style={styles.sheetHeader}>
+                            <View style={styles.sheetHeaderText}>
+                                <Text style={styles.sheetTitle}>Move Set</Text>
+                                {movingSet && (
+                                    <Text style={styles.sheetSubtitle} numberOfLines={1}>
+                                        {movingSet.exercise} · {formatSetDetail(movingSet, exercises, units)}
+                                    </Text>
+                                )}
+                            </View>
+                            <Pressable hitSlop={8} onPress={() => setMovingSet(null)}>
+                                <Feather name="x" size={20} color={colors.textSecondary} />
+                            </Pressable>
+                        </View>
+                        <ScrollView style={styles.sheetList}>
+                            {availableExerciseNames.map(name => {
+                                const isCurrent = movingSet?.exercise === name
+                                return (
+                                    <Pressable
+                                        key={name}
+                                        style={[styles.sheetItem, isCurrent && styles.sheetItemActive]}
+                                        onPress={() => handleConfirmMove(name)}
+                                    >
+                                        <Text style={[styles.sheetItemText, isCurrent && styles.sheetItemTextActive]}>
+                                            {name}
+                                        </Text>
+                                        {isCurrent && (
+                                            <Feather name="check" size={16} color={colors.accentText} />
+                                        )}
+                                    </Pressable>
+                                )
+                            })}
+                        </ScrollView>
+                    </View>
+                </View>
+            </Modal>
         </View>
     )
 }
@@ -459,7 +553,7 @@ function makeStyles(colors: ThemeColors) {
         rowRight: {
             flexDirection: 'row',
             alignItems: 'center',
-            gap: 5,
+            gap: 6,
         },
         prArrow: {
             fontSize: 13,
@@ -469,6 +563,67 @@ function makeStyles(colors: ThemeColors) {
             fontSize: 12,
             color: colors.textMuted,
             fontFamily: 'monospace',
+        },
+        moveBtn: {
+            paddingLeft: 2,
+        },
+        modalOverlay: {
+            flex: 1,
+            backgroundColor: 'rgba(0,0,0,0.4)',
+            justifyContent: 'flex-end',
+        },
+        sheet: {
+            backgroundColor: colors.bg,
+            borderTopLeftRadius: 20,
+            borderTopRightRadius: 20,
+            padding: 20,
+            maxHeight: '65%',
+        },
+        sheetHeader: {
+            flexDirection: 'row',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: 14,
+            paddingBottom: 10,
+            borderBottomWidth: 0.5,
+            borderBottomColor: colors.divider,
+        },
+        sheetHeaderText: {
+            flex: 1,
+            marginRight: 12,
+        },
+        sheetTitle: {
+            fontSize: 16,
+            fontWeight: '600',
+            color: colors.text,
+        },
+        sheetSubtitle: {
+            fontSize: 12,
+            color: colors.textSecondary,
+            marginTop: 2,
+        },
+        sheetList: {
+            marginBottom: 12,
+        },
+        sheetItem: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            paddingVertical: 12,
+            paddingHorizontal: 12,
+            borderRadius: 10,
+            marginBottom: 4,
+        },
+        sheetItemActive: {
+            backgroundColor: colors.accentSoft,
+        },
+        sheetItemText: {
+            fontSize: 15,
+            color: colors.text,
+        },
+        sheetItemTextActive: {
+            color: colors.accentText,
+            fontWeight: '500',
         },
     })
 }

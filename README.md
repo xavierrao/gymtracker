@@ -10,28 +10,28 @@ Current version: **1.1.3**
 
 ### Workouts & routines
 - **Custom training days**: add, rename, delete, and drag-to-reorder days.
-- **Exercise library**: a built-in library organized by muscle group (Chest, Back, Shoulders, Arms, Legs, Core, Compound) using a parent → variant structure (e.g. *Bench Press* → *Barbell Incline Bench Press*). Create your own custom exercises too.
+- **Exercise library**: a built-in library organized by muscle group (Chest, Back, Shoulders, Arms, Legs, Core, Compound) using a parent → variant structure (e.g. *Bench Press* → *Incline Barbell Bench Press*). Create your own custom exercises too.
 - **Per-exercise configuration**: set count (1–10), set scheme (straight, pyramid, reverse pyramid), per-set target weights, and rest time.
 - **Duplicate and reorder**: copy an exercise to another day and drag to reorder exercises within a day. Working weights are shared across every day an exercise appears under, while sets, scheme, and rest stay independent per day.
 - **Three exercise types**: cable/machine/dumbbell (weight), barbell (per-side weight with plate math), and bodyweight (reps, optional added weight).
 
 ### Logging
-- **Set logging** with weight, reps, a "to failure" flag, and optional notes. Edit or delete logged sets.
+- **Set logging** with weight, reps, a "to failure" flag, and optional notes. Edit, delete, or move logged sets between exercises.
 - **Progression suggestions**: when you hit 8+ reps to failure on your second set, the app suggests adding weight next session.
 - **Plate calculator** for barbell lifts (45 lb bar; 45/35/25/10/5 lb plates), shown in lbs mode.
-- **Rest timer** per exercise, with +/- adjustment. Syncs correctly after backgrounding the app and sends a local notification when rest is up.
+- **Rest timer** per exercise, with +/- adjustment. Syncs correctly after backgrounding the app, persists while logging sets, and sends a local notification when rest is up.
 - **Rest between exercises**: optional timer that starts when you finish an exercise (configured in Settings; off by default).
 - **Force-end exercise**: stop an exercise early without logging every planned set, and still have the workout count as complete.
 - **Session persistence**: workout start time, active day, rest timers, and finished exercises survive navigating away or restarting the app, and reset on a new day.
 - **Inactivity reminder**: a notification after 10 minutes of inactivity during an unfinished workout.
-- **Completion tracking**: per-exercise completion rings on the home screen, plus an *End Workout* control for the active day.
+- **Completion tracking**: per-exercise completion rings on the home screen, plus session clustering (using a 2-hour inactivity gap) in history and workout summaries.
 
 ### History & analytics
 - **History tab** with two views: *Workout History* and *Body Weight*.
 - **Activity calendar**: swipeable month view with intensity shading by volume. Tap a day for its summary.
-- **Workout summary card**: duration, total sets, exercise count, and a per-exercise breakdown, shareable as an image (via `react-native-view-shot` and `expo-sharing`) for any past day.
-- **PR detection**: sets that beat your previous best for an exercise are flagged in history.
-- **Progress tab**: per-exercise line charts of estimated 1RM (Epley formula: `weight × (1 + reps / 30)`), or best reps for bodyweight exercises. Tap any point to inspect the set, with markers for failure sets and notes.
+- **Workout summary card**: swipeable across multi-session days, showing duration, total sets, exercise count, and a per-exercise breakdown, shareable as an image (via `react-native-view-shot` and `expo-sharing`) for any past day.
+- **PR detection**: sets that beat your previous best for an exercise are flagged in history—using Epley e1RM for weighted/barbell/cable lifts and weighted bodyweight sets (`weight > 0`), and raw reps for pure bodyweight sets (`weight <= 0`).
+- **Progress tab**: per-exercise line charts of estimated 1RM (Epley formula: `weight × (1 + reps / 30)`) for weighted sets, or best reps for unweighted bodyweight sets. Tap any point to inspect the set, with markers for failure sets and notes.
 - **Body weight tracking**: log weigh-ins, view a trend chart with current and since-start change, delete entries, and get a nudge after 7 days without a weigh-in.
 
 ### Settings & polish
@@ -132,8 +132,8 @@ src/
 └── utils/
     ├── notifications.ts        # Rest, inactivity, and weigh-in notifications; session state
     ├── onboarding.ts           # Onboarding completion flag
-    ├── settings                # Units, theme mode, accent, between-exercise rest
-    └── theme                   # Color palettes (light/dark × 5 accents)
+    ├── settings.ts             # Units, theme mode, accent, between-exercise rest
+    └── theme.ts                # Color palettes (light/dark × 5 accents)
 ```
 
 ---
@@ -146,12 +146,12 @@ src/
 | :--- | :--- |
 | `days` | Training days and their order |
 | `exercises` | Exercises per day: sets, target weights, type, scheme, rest, sort order |
-| `sets` | Every logged set (weight, reps, failure flag, note, timestamp) |
+| `sets` | Every logged set (`exercise_id`, `exercise` name, weight, reps, failure flag, note, timestamp) |
 | `body_weight` | Weigh-in history |
 | `library_parents` / `library_variants` | The exercise library |
 | `db_version` | Migration tracking |
 
-- **Migrations** run in `setupDatabase()` (currently at version 5). History is shared by exercise *name* across days, so deleting one day's copy of an exercise never removes logged sets.
+- **Migrations** run in `setupDatabase()` (currently at version 6). History is shared by exercise *name* across days while retaining `exercise_id` for per-day context, so deleting one day's copy of an exercise never removes logged sets.
 - **Separate dev database**: development builds use `gymtracker_dev.db`; production builds use `gymtracker.db`, so testing never touches real data.
 - **AsyncStorage** holds user settings (units, theme, accent, between-exercise rest), onboarding state, notification IDs, and in-progress workout session state.
 

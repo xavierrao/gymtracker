@@ -278,7 +278,6 @@ export default function ExerciseList() {
               <Pressable
                 style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
                 onPress={() => {
-                  dismissBetweenRest()
                   router.push(`/log?id=${item.id}` as any)
                 }}
               >

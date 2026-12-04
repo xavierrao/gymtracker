@@ -41,6 +41,7 @@ import {
     markExerciseForceEnded,
     getForceEndedExerciseIds,
     startBetweenExerciseRest,
+    cancelBetweenExerciseRest,
 } from '@/utils/notifications'
 import React from 'react'
 
@@ -257,6 +258,7 @@ export default function LogSet() {
 
         const loggedWeight = isBW ? 0 : weight
         logSet(exercise.id, name, loggedWeight, reps, toFailure, note)
+        await cancelBetweenExerciseRest()
         refreshData()
         setNote('')
         setNoteExpanded(false)
